@@ -677,6 +677,7 @@ export default function Recepcion() {
         const data = await vehiculosApi.consultarElegibilidadReinspeccion(
           placaUpper,
           modoEdicion ? vehiculoEditando : undefined,
+          { paraPreventiva: esPreventiva },
         );
         setReinspeccionInfo(data);
         setReinspeccionConsultaEstado('ok');
@@ -711,9 +712,14 @@ export default function Recepcion() {
     modoEdicion,
     vehiculoEditando,
     placaEvaluadaReinspeccion,
+    esPreventiva,
     showToast,
     reinspeccionRetryToken,
   ]);
+
+  useEffect(() => {
+    setPlacaEvaluadaReinspeccion('');
+  }, [esPreventiva]);
 
   useEffect(() => {
     if (modoEdicion) return;
@@ -2045,13 +2051,14 @@ export default function Recepcion() {
       !modoEdicion &&
       reinspeccionInfo?.elegible_reingreso &&
       !esReingresoRechazoInicial &&
-      !esPreventiva &&
       formData.tipo_vehiculo !== 'pruebas_auditoria'
     ) {
       showToast(
         'warning',
         'Confirma tipo de ingreso',
-        'Esta placa tiene reinspección elegible. Debes confirmar el reingreso por rechazo inicial (sin cobro).',
+        reinspeccionInfo.es_ciclo_preventiva
+          ? 'Esta placa tiene reingreso de preventiva elegible. Debes confirmar el reingreso por rechazo inicial (sin cobro).'
+          : 'Esta placa tiene reinspección elegible. Debes confirmar el reingreso por rechazo inicial (sin cobro).',
       );
       setEsReingresoRechazoInicial(true);
       setMostrarModalReinspeccion(true);
@@ -2077,12 +2084,9 @@ export default function Recepcion() {
         fotos: fotosVehiculo
       }),
       es_reingreso_rechazo_inicial:
-        esReingresoRechazoInicial &&
-        !esPreventiva &&
-        formData.tipo_vehiculo !== 'pruebas_auditoria',
+        esReingresoRechazoInicial && formData.tipo_vehiculo !== 'pruebas_auditoria',
       reinspeccion_vehiculo_origen_id:
         esReingresoRechazoInicial &&
-        !esPreventiva &&
         formData.tipo_vehiculo !== 'pruebas_auditoria' &&
         reinspeccionInfo?.vehiculo_origen_id
           ? reinspeccionInfo.vehiculo_origen_id
@@ -2801,8 +2805,11 @@ export default function Recepcion() {
               {reinspeccionInfo?.tiene_historial && (
                 <div className="mt-1 text-xs rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-800 flex flex-wrap items-center gap-2">
                   <span>
-                    Historial detectado para placa {reinspeccionInfo.placa}. Intentos usados: {reinspeccionInfo.intentos_usados}/
-                    {reinspeccionInfo.intentos_totales_permitidos}.
+                    {reinspeccionInfo.es_ciclo_preventiva
+                      ? 'Historial de preventiva'
+                      : 'Historial detectado'}{' '}
+                    para placa {reinspeccionInfo.placa}. Intentos usados:{' '}
+                    {reinspeccionInfo.intentos_usados}/{reinspeccionInfo.intentos_totales_permitidos}.
                   </span>
                   <button
                     type="button"
@@ -3829,7 +3836,7 @@ export default function Recepcion() {
               <div>
                 <div className="bg-emerald-50 border-2 border-emerald-300 rounded-lg p-6 text-center">
                   <p className="text-lg font-bold text-emerald-900 mb-2">
-                    Reinspección sin cobro
+                    {esPreventiva ? 'Reingreso de preventiva sin cobro' : 'Reinspección sin cobro'}
                   </p>
                   <p className="text-sm text-emerald-800">
                     Reingreso por rechazo inicial. No se cobra tarifa.
@@ -4427,11 +4434,16 @@ export default function Recepcion() {
               <div className="flex-1">
                 <h4 className="text-base font-bold text-slate-900">
                   {reinspeccionInfo.elegible_reingreso
-                    ? 'Posible reingreso por rechazo inicial'
-                    : 'Historial de inspección detectado'}
+                    ? reinspeccionInfo.es_ciclo_preventiva
+                      ? 'Posible reingreso de preventiva (sin cobro)'
+                      : 'Posible reingreso por rechazo inicial'
+                    : reinspeccionInfo.es_ciclo_preventiva
+                      ? 'Historial de preventiva detectado'
+                      : 'Historial de inspección detectado'}
                 </h4>
                 <p className="text-sm text-slate-700 mt-1">
-                  La placa <span className="font-semibold">{reinspeccionInfo.placa}</span> ya tiene historial en este CDA.
+                  La placa <span className="font-semibold">{reinspeccionInfo.placa}</span> ya tiene historial
+                  {reinspeccionInfo.es_ciclo_preventiva ? ' de preventiva' : ''} en este CDA.
                 </p>
               </div>
             </div>
@@ -4465,13 +4477,15 @@ export default function Recepcion() {
                   className="mt-0.5"
                 />
                 <span>
-                  Sí, este registro corresponde a reingreso por rechazo inicial (sin cobro). Queda marcado por
+                  Sí, este registro corresponde a reingreso por rechazo inicial (sin cobro)
+                  {reinspeccionInfo.es_ciclo_preventiva ? ' de preventiva' : ''}. Queda marcado por
                   defecto; desmárcalo solo si no es reinspección.
                 </span>
               </label>
             ) : (
               <p className="mt-4 text-sm text-slate-700 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                Este caso no es elegible para reinspección sin cobro. Puedes continuar con registro normal.
+                Este caso no es elegible para reinspección sin cobro
+                {reinspeccionInfo.es_ciclo_preventiva ? ' de preventiva' : ''}. Puedes continuar con registro normal.
               </p>
             )}
             <div className="mt-4 flex justify-end gap-2">

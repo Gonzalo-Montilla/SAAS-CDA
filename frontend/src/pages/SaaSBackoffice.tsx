@@ -252,6 +252,7 @@ export default function SaaSBackoffice() {
   const [tenantCoreExogenaEnabled, setTenantCoreExogenaEnabled] = useState(false);
   const [tenantCoreSarlaftEnabled, setTenantCoreSarlaftEnabled] = useState(false);
   const [tenantCoreMotocarroEnabled, setTenantCoreMotocarroEnabled] = useState(false);
+  const [tenantCorePreventivaSinFactus, setTenantCorePreventivaSinFactus] = useState(false);
   const [tenantCoreSarlaftMode, setTenantCoreSarlaftMode] = useState<'manual' | 'api'>('manual');
   /** Vacío = default global; "0" = ilimitado; número = MB custom */
   const [tenantCoreDocumentosQuotaMb, setTenantCoreDocumentosQuotaMb] = useState('');
@@ -724,6 +725,7 @@ export default function SaaSBackoffice() {
     setTenantCoreExogenaEnabled(Boolean(profile.exogena_enabled));
     setTenantCoreSarlaftEnabled(Boolean(profile.sarlaft_enabled));
     setTenantCoreMotocarroEnabled(Boolean(profile.motocarro_enabled));
+    setTenantCorePreventivaSinFactus(Boolean(profile.preventiva_sin_factus));
     setTenantCoreSarlaftMode((profile.sarlaft_mode === 'api' ? 'api' : 'manual') as 'manual' | 'api');
     setTenantCoreDocumentosQuotaMb(
       profile.documentos_quota_mb === null || profile.documentos_quota_mb === undefined
@@ -836,6 +838,7 @@ export default function SaaSBackoffice() {
         exogena_enabled: tenantCoreExogenaEnabled,
         sarlaft_enabled: tenantCoreSarlaftEnabled,
         motocarro_enabled: tenantCoreMotocarroEnabled,
+        preventiva_sin_factus: tenantCorePreventivaSinFactus,
         sarlaft_mode: tenantCoreSarlaftMode,
       });
     },
@@ -4411,6 +4414,32 @@ export default function SaaSBackoffice() {
                                     />
                                   </button>
                                 </label>
+                                <label className="md:col-span-2 flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2">
+                                  <div>
+                                    <p className="text-sm font-semibold text-slate-800">Preventiva sin factura electrónica</p>
+                                    <p className="text-xs text-slate-500">
+                                      Si está encendido, Caja cobra la preventiva sin emitir factura a la DIAN.
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={tenantCorePreventivaSinFactus}
+                                    onClick={() =>
+                                      tenantCoreEditMode && setTenantCorePreventivaSinFactus((prev) => !prev)
+                                    }
+                                    disabled={!tenantCoreEditMode}
+                                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                                      tenantCorePreventivaSinFactus ? 'bg-emerald-600' : 'bg-slate-300'
+                                    } ${tenantCoreEditMode ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
+                                  >
+                                    <span
+                                      className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                                        tenantCorePreventivaSinFactus ? 'translate-x-5' : 'translate-x-1'
+                                      }`}
+                                    />
+                                  </button>
+                                </label>
                                 <label className="md:col-span-2 flex flex-col gap-1">
                                   <span className="text-xs font-medium uppercase tracking-wide text-slate-500">Modo SARLAFT</span>
                                   <select
@@ -4458,6 +4487,7 @@ export default function SaaSBackoffice() {
                                           setTenantCoreExogenaEnabled(Boolean(profile.exogena_enabled));
                                           setTenantCoreSarlaftEnabled(Boolean(profile.sarlaft_enabled));
                                           setTenantCoreMotocarroEnabled(Boolean(profile.motocarro_enabled));
+                                          setTenantCorePreventivaSinFactus(Boolean(profile.preventiva_sin_factus));
                                           setTenantCoreSarlaftMode((profile.sarlaft_mode === 'api' ? 'api' : 'manual') as 'manual' | 'api');
                                         }
                                         setTenantCoreError('');
@@ -4551,6 +4581,18 @@ export default function SaaSBackoffice() {
                                     }`}
                                   >
                                     {tenantProfileQuery.data.motocarro_enabled ? 'Inspecciona' : 'No inspecciona'}
+                                  </span>
+                                </div>
+                                <div className="space-y-1.5">
+                                  <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Preventiva FE</p>
+                                  <span
+                                    className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                      tenantProfileQuery.data.preventiva_sin_factus
+                                        ? 'border border-amber-200 bg-amber-50 text-amber-800'
+                                        : 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                                    }`}
+                                  >
+                                    {tenantProfileQuery.data.preventiva_sin_factus ? 'Sin factura DIAN' : 'Factura DIAN'}
                                   </span>
                                 </div>
                                 <div className="space-y-1">

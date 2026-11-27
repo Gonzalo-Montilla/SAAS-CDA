@@ -12,7 +12,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import false, or_
 from sqlalchemy.orm import Session
 
-from app.api.v1.endpoints.vehiculos import REINSPECCION_VENTANA_DIAS, _build_reinspeccion_context_for_origen
+from app.api.v1.endpoints.vehiculos import (
+    REINSPECCION_VENTANA_DIAS,
+    _build_reinspeccion_context_for_origen,
+    _es_servicio_preventiva,
+)
 from app.core.config import settings
 from app.core.deps import get_active_sucursal_id, get_current_user, get_db
 from app.models.audit_log import AuditAction, AuditLog
@@ -99,6 +103,7 @@ def _notificar_resultado_inspeccion_cliente(
 ) -> None:
     nombre_cda = _nombre_cda(tenant)
     cliente_email = (vehiculo.cliente_email or "").strip().lower()
+    es_preventiva = _es_servicio_preventiva(getattr(vehiculo, "tipo_vehiculo", None))
     if resultado == "aprobado":
         if cliente_email:
             try:
@@ -117,7 +122,11 @@ def _notificar_resultado_inspeccion_cliente(
         return
     if cliente_email:
         try:
-            asunto = asunto_rechazo or f"Resultado de inspección RTM - {vehiculo.placa} - {nombre_cda}"
+            asunto = asunto_rechazo or (
+                f"Resultado de inspección preventiva - {vehiculo.placa} - {nombre_cda}"
+                if es_preventiva
+                else f"Resultado de inspección RTM - {vehiculo.placa} - {nombre_cda}"
+            )
             cuerpo_html = generar_email_rechazo_reinspeccion_cliente(
                 nombre_cda=nombre_cda,
                 nombre_cliente=vehiculo.cliente_nombre or "Cliente",
@@ -125,6 +134,7 @@ def _notificar_resultado_inspeccion_cliente(
                 observacion_rechazo=observacion or "",
                 correo_contacto_cda=(tenant.correo_electronico if tenant else None),
                 telefono_contacto_cda=(tenant.celular if tenant else None),
+                es_preventiva=es_preventiva,
             )
             sent = enviar_email(cliente_email, asunto, cuerpo_html)
             if not sent:
@@ -446,12 +456,22 @@ def _correccion_cierre_disponible(
     return _now_naive() <= vence_at
 
 
+def _filtros_mismo_ciclo_servicio(tipo_origen: str | None) -> list:
+    """RTM y preventiva no se mezclan al buscar un pendiente de caja."""
+    if _es_servicio_preventiva(tipo_origen):
+        return [VehiculoProceso.tipo_vehiculo == "preventiva"]
+    return [
+        ~VehiculoProceso.tipo_vehiculo.in_(["preventiva", "pruebas_auditoria"]),
+    ]
+
+
 def _find_pending_registro_for_plate(
     db: Session,
     *,
     tenant_id: uuid.UUID,
     placa: str,
     exclude_vehiculo_id: uuid.UUID,
+    tipo_vehiculo: str | None = None,
 ) -> VehiculoProceso | None:
     return (
         db.query(VehiculoProceso)
@@ -461,6 +481,7 @@ def _find_pending_registro_for_plate(
             VehiculoProceso.estado == EstadoVehiculo.REGISTRADO,
             VehiculoProceso.fecha_pago.is_(None),
             VehiculoProceso.id != exclude_vehiculo_id,
+            *_filtros_mismo_ciclo_servicio(tipo_vehiculo),
         )
         .order_by(VehiculoProceso.fecha_registro.desc())
         .first()
@@ -493,7 +514,10 @@ def _sync_pending_reinspeccion_registro(
     origen: VehiculoProceso,
 ) -> VehiculoProceso | None:
     root = _resolve_reinspeccion_origen(db, tenant_id=tenant_id, vehiculo=origen)
-    ctx = _build_reinspeccion_context_for_origen(db, tenant_id=tenant_id, origen=root)
+    es_ciclo_preventiva = _es_servicio_preventiva(getattr(root, "tipo_vehiculo", None))
+    ctx = _build_reinspeccion_context_for_origen(
+        db, tenant_id=tenant_id, origen=root, ciclo_preventiva=es_ciclo_preventiva
+    )
     if not ctx["elegible"]:
         return None
 
@@ -509,6 +533,7 @@ def _sync_pending_reinspeccion_registro(
                 VehiculoProceso.reinspeccion_exenta.is_(False),
                 VehiculoProceso.reinspeccion_exenta.is_(None),
             ),
+            *_filtros_mismo_ciclo_servicio(getattr(root, "tipo_vehiculo", None)),
         )
         .order_by(VehiculoProceso.fecha_registro.desc())
         .first()
@@ -1524,6 +1549,7 @@ def corregir_cierre_resultado(
             tenant_id=current_user.tenant_id,
             placa=vehiculo.placa,
             exclude_vehiculo_id=vehiculo.id,
+            tipo_vehiculo=getattr(vehiculo, "tipo_vehiculo", None),
         )
         if pending_registro:
             raise HTTPException(
@@ -1587,7 +1613,11 @@ def corregir_cierre_resultado(
         vehiculo=vehiculo,
         resultado=resultado_nuevo,
         observacion=motivo,
-        asunto_rechazo=f"Corrección resultado RTM - {vehiculo.placa} - {_nombre_cda(tenant)}",
+        asunto_rechazo=(
+            f"Corrección resultado preventiva - {vehiculo.placa} - {_nombre_cda(tenant)}"
+            if _es_servicio_preventiva(getattr(vehiculo, "tipo_vehiculo", None))
+            else f"Corrección resultado RTM - {vehiculo.placa} - {_nombre_cda(tenant)}"
+        ),
     )
 
     if resultado_nuevo == "rechazado" and synced_pending:

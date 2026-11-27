@@ -49,6 +49,7 @@ export async function patchSaasTenantCoreData(
     exogena_enabled?: boolean | null;
     sarlaft_enabled?: boolean | null;
     motocarro_enabled?: boolean | null;
+    preventiva_sin_factus?: boolean | null;
     sarlaft_mode?: 'manual' | 'api' | null;
     /** null = volver al default global; 0 = ilimitado; >0 = MB custom */
     documentos_quota_mb?: number | null;

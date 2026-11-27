@@ -81,6 +81,8 @@ export interface Usuario {
   tenant_sarlaft_enabled?: boolean;
   /** Switch por tenant: el CDA inspecciona motocarros. */
   tenant_motocarro_enabled?: boolean;
+  /** Solo lectura: CDASoft cobra preventiva sin Factus/DIAN. El CDA no lo configura. */
+  tenant_preventiva_sin_factus?: boolean;
 }
 
 export interface SaaSUser {
@@ -120,6 +122,7 @@ export interface SaaSTenantSummary {
   exogena_enabled: boolean;
   sarlaft_enabled: boolean;
   motocarro_enabled?: boolean;
+  preventiva_sin_factus?: boolean;
   sarlaft_mode: 'manual' | 'api' | string;
   /** null = default global; 0 = ilimitado; >0 = MB de este CDA */
   documentos_quota_mb?: number | null;
@@ -1024,6 +1027,7 @@ export interface ReinspeccionElegibilidad {
   intentos_totales_permitidos: number;
   intentos_restantes: number;
   vence_at?: string | null;
+  es_ciclo_preventiva?: boolean;
 }
 
 export interface VehiculoConsultaRunt {

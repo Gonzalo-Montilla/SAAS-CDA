@@ -342,6 +342,7 @@ def get_current_user_info(
         tenant_exogena_enabled=bool(getattr(tenant, "exogena_enabled", False)),
         tenant_sarlaft_enabled=bool(getattr(tenant, "sarlaft_enabled", False)),
         tenant_motocarro_enabled=bool(getattr(tenant, "motocarro_enabled", False)),
+        tenant_preventiva_sin_factus=bool(getattr(tenant, "preventiva_sin_factus", False)),
     )
 
 

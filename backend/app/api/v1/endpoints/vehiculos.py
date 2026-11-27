@@ -138,6 +138,7 @@ _log_veh = logging.getLogger(__name__)
 REINSPECCION_MAX_INTENTOS = 3
 REINSPECCION_VENTANA_DIAS = 15
 RTM_OBLIGATORIA_BLOQUEO_DIAS = 365
+PREVENTIVA_MAX_PAGADAS_ANIO = 6
 TIPO_VEHICULO_PRUEBAS_AUDITORIA = "pruebas_auditoria"
 COLOMBIA_TZ = ZoneInfo("America/Bogota")
 
@@ -1770,14 +1771,34 @@ def _build_reinspeccion_context_for_origen(
     *,
     tenant_id: UUID,
     origen: VehiculoProceso,
+    ciclo_preventiva: bool = False,
 ) -> dict[str, Any]:
     def _to_naive_utc(dt: datetime) -> datetime:
         if dt.tzinfo is None:
             return dt
         return dt.astimezone(timezone.utc).replace(tzinfo=None)
 
-    # Preventiva/auditoría nunca son origen de reinspección RTM (caso VZH780).
-    if not _es_servicio_obligatorio(getattr(origen, "tipo_vehiculo", None)):
+    tipo_origen = getattr(origen, "tipo_vehiculo", None)
+    if ciclo_preventiva:
+        if not _es_servicio_preventiva(tipo_origen):
+            base_at = getattr(origen, "fecha_registro", None)
+            naive_base = (
+                _to_naive_utc(base_at)
+                if isinstance(base_at, datetime)
+                else datetime.now(timezone.utc).replace(tzinfo=None)
+            )
+            return {
+                "elegible": False,
+                "motivo": "El reingreso de preventiva debe partir de una preventiva rechazada.",
+                "origen": origen,
+                "primer_intento_at": naive_base,
+                "ultimo_intento_at": naive_base,
+                "intentos_usados": 1,
+                "intentos_restantes": REINSPECCION_MAX_INTENTOS - 1,
+                "vence_at": naive_base + timedelta(days=REINSPECCION_VENTANA_DIAS),
+            }
+    elif not _es_servicio_obligatorio(tipo_origen):
+        # Preventiva/auditoría nunca son origen de reinspección RTM (caso VZH780).
         base_at = getattr(origen, "fecha_registro", None)
         naive_base = _to_naive_utc(base_at) if isinstance(base_at, datetime) else datetime.now(timezone.utc).replace(tzinfo=None)
         return {
@@ -1791,15 +1812,19 @@ def _build_reinspeccion_context_for_origen(
             "vence_at": naive_base + timedelta(days=REINSPECCION_VENTANA_DIAS),
         }
 
+    filtros_ciclo = [
+        VehiculoProceso.tenant_id == tenant_id,
+        or_(
+            VehiculoProceso.id == origen.id,
+            VehiculoProceso.reinspeccion_origen_id == origen.id,
+        ),
+    ]
+    if ciclo_preventiva:
+        filtros_ciclo.append(VehiculoProceso.tipo_vehiculo == "preventiva")
+
     intentos = (
         db.query(VehiculoProceso)
-        .filter(
-            VehiculoProceso.tenant_id == tenant_id,
-            or_(
-                VehiculoProceso.id == origen.id,
-                VehiculoProceso.reinspeccion_origen_id == origen.id,
-            ),
-        )
+        .filter(*filtros_ciclo)
         .order_by(VehiculoProceso.fecha_registro.asc())
         .all()
     )
@@ -1883,6 +1908,110 @@ def _preview_reinspeccion_elegible_por_placa(
             or latest
         )
     return _build_reinspeccion_context_for_origen(db, tenant_id=tenant_id, origen=origen)
+
+
+def _preview_preventiva_reingreso_por_placa(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    placa_upper: str,
+    excluir_vehiculo_id: Optional[UUID] = None,
+) -> dict[str, Any] | None:
+    """Evalúa reingreso sin cobro de una preventiva rechazada (cadena aparte de la RTM)."""
+    q = db.query(VehiculoProceso).filter(
+        VehiculoProceso.tenant_id == tenant_id,
+        VehiculoProceso.placa == placa_upper,
+        VehiculoProceso.tipo_vehiculo == "preventiva",
+    )
+    if excluir_vehiculo_id is not None:
+        q = q.filter(VehiculoProceso.id != excluir_vehiculo_id)
+    historial = q.order_by(VehiculoProceso.fecha_registro.desc()).all()
+    latest: Optional[VehiculoProceso] = None
+    for row in historial:
+        if _es_servicio_preventiva(getattr(row, "tipo_vehiculo", None)):
+            latest = row
+            break
+    if latest is None:
+        return None
+    origen = latest
+    if latest.reinspeccion_origen_id is not None:
+        origen = (
+            db.query(VehiculoProceso)
+            .filter(
+                VehiculoProceso.id == latest.reinspeccion_origen_id,
+                VehiculoProceso.tenant_id == tenant_id,
+                VehiculoProceso.tipo_vehiculo == "preventiva",
+            )
+            .first()
+            or latest
+        )
+    return _build_reinspeccion_context_for_origen(
+        db, tenant_id=tenant_id, origen=origen, ciclo_preventiva=True
+    )
+
+
+def _bounds_anio_calendario_co(year: int) -> tuple[datetime, datetime]:
+    start_local = datetime(year, 1, 1, tzinfo=COLOMBIA_TZ)
+    end_local = datetime(year + 1, 1, 1, tzinfo=COLOMBIA_TZ)
+    return (
+        start_local.astimezone(timezone.utc).replace(tzinfo=None),
+        end_local.astimezone(timezone.utc).replace(tzinfo=None),
+    )
+
+
+def _contar_preventivas_pagas_anio(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    placa_upper: str,
+    excluir_vehiculo_id: Optional[UUID] = None,
+) -> int:
+    year = _co_today_date().year
+    start_utc, end_utc = _bounds_anio_calendario_co(year)
+    q = db.query(VehiculoProceso).filter(
+        VehiculoProceso.tenant_id == tenant_id,
+        VehiculoProceso.placa == placa_upper,
+        VehiculoProceso.tipo_vehiculo == "preventiva",
+        VehiculoProceso.fecha_pago.isnot(None),
+        VehiculoProceso.fecha_pago >= start_utc,
+        VehiculoProceso.fecha_pago < end_utc,
+        VehiculoProceso.estado.in_(ESTADOS_COBRO_EFECTIVO),
+        or_(
+            VehiculoProceso.reinspeccion_exenta.is_(False),
+            VehiculoProceso.reinspeccion_exenta.is_(None),
+        ),
+    )
+    if excluir_vehiculo_id is not None:
+        q = q.filter(VehiculoProceso.id != excluir_vehiculo_id)
+    return int(q.count())
+
+
+def _validar_tope_preventivas_anio(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    placa_upper: str,
+    excluir_vehiculo_id: Optional[UUID] = None,
+) -> None:
+    usadas = _contar_preventivas_pagas_anio(
+        db,
+        tenant_id=tenant_id,
+        placa_upper=placa_upper,
+        excluir_vehiculo_id=excluir_vehiculo_id,
+    )
+    if usadas >= PREVENTIVA_MAX_PAGADAS_ANIO:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Esta placa ya tiene {PREVENTIVA_MAX_PAGADAS_ANIO} preventivas pagadas "
+                f"en {_co_today_date().year}. No se puede registrar otra este año "
+                "(los reingresos sin cobro no cuentan)."
+            ),
+        )
+
+
+def tenant_cobra_preventiva_sin_factus(tenant) -> bool:
+    return bool(getattr(tenant, "preventiva_sin_factus", False)) if tenant is not None else False
 
 
 def _vincular_vehiculo_a_reinspeccion_exenta(
@@ -2518,12 +2647,43 @@ def _calcular_snapshot_iva_servicio(
 def consultar_elegibilidad_reinspeccion(
     placa: str,
     excluir_vehiculo_id: Optional[UUID] = Query(default=None),
+    para_preventiva: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_recepcionista_or_admin),
 ):
     placa_upper = (placa or "").strip().upper()
     if len(placa_upper) < 5:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Placa inválida")
+
+    if para_preventiva:
+        ctx = _preview_preventiva_reingreso_por_placa(
+            db,
+            tenant_id=current_user.tenant_id,
+            placa_upper=placa_upper,
+            excluir_vehiculo_id=excluir_vehiculo_id,
+        )
+        if not ctx:
+            return ReinspeccionElegibilidadResponse(
+                placa=placa_upper,
+                tiene_historial=False,
+                elegible_reingreso=False,
+                es_ciclo_preventiva=True,
+                motivo="Sin historial previo de preventiva para esta placa en el CDA.",
+            )
+        return ReinspeccionElegibilidadResponse(
+            placa=placa_upper,
+            tiene_historial=True,
+            elegible_reingreso=bool(ctx["elegible"]),
+            es_ciclo_preventiva=True,
+            motivo=ctx["motivo"],
+            vehiculo_origen_id=ctx["origen"].id,
+            primer_intento_at=ctx["primer_intento_at"],
+            ultimo_intento_at=ctx["ultimo_intento_at"],
+            intentos_usados=ctx["intentos_usados"],
+            intentos_totales_permitidos=REINSPECCION_MAX_INTENTOS,
+            intentos_restantes=ctx["intentos_restantes"],
+            vence_at=ctx["vence_at"],
+        )
 
     ctx = _preview_reinspeccion_elegible_por_placa(
         db,
@@ -2587,10 +2747,11 @@ def registrar_vehiculo(
 
     es_reingreso = bool(vehiculo_data.es_reingreso_rechazo_inicial)
     es_servicio_obligatorio_nuevo = _es_servicio_obligatorio(vehiculo_data.tipo_vehiculo)
-    if es_reingreso and not es_servicio_obligatorio_nuevo:
+    es_preventiva_nueva = _es_servicio_preventiva(vehiculo_data.tipo_vehiculo)
+    if es_reingreso and not es_servicio_obligatorio_nuevo and not es_preventiva_nueva:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La preventiva o auditoría no se registra como reingreso de la RTM anual.",
+            detail="La auditoría no se registra como reingreso de la RTM anual.",
         )
     if es_servicio_obligatorio_nuevo and not es_reingreso:
         _validar_bloqueo_anual_obligatoria(
@@ -2619,9 +2780,14 @@ def registrar_vehiculo(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="No se encontró el intento inicial de reinspección para esta placa.",
             )
-        reinspeccion_ctx = _build_reinspeccion_context_for_origen(
-            db, tenant_id=current_user.tenant_id, origen=origen
-        )
+        if es_preventiva_nueva:
+            reinspeccion_ctx = _build_reinspeccion_context_for_origen(
+                db, tenant_id=current_user.tenant_id, origen=origen, ciclo_preventiva=True
+            )
+        else:
+            reinspeccion_ctx = _build_reinspeccion_context_for_origen(
+                db, tenant_id=current_user.tenant_id, origen=origen
+            )
         if not reinspeccion_ctx["elegible"]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -2656,6 +2822,25 @@ def registrar_vehiculo(
                         "Si el ingreso es preventiva, no uses ese reingreso."
                     ),
                 )
+        elif es_preventiva_nueva:
+            preview_prev = _preview_preventiva_reingreso_por_placa(
+                db,
+                tenant_id=current_user.tenant_id,
+                placa_upper=placa_upper,
+            )
+            if preview_prev and preview_prev.get("elegible"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        "Esta placa tiene reingreso de preventiva elegible (sin cobro) por rechazo "
+                        "reciente. Confirma 'reingreso por rechazo inicial' para continuar."
+                    ),
+                )
+            _validar_tope_preventivas_anio(
+                db,
+                tenant_id=current_user.tenant_id,
+                placa_upper=placa_upper,
+            )
     
     tiene_soat_final = vehiculo_data.tiene_soat
     estado_inicial = EstadoVehiculo.REGISTRADO
@@ -2947,14 +3132,41 @@ def editar_vehiculo(
         total_cobrado = Decimal(0)
         vehiculo_data.tiene_soat = False
     elif vehiculo_data.tipo_vehiculo == "preventiva":
-        if ya_exenta:
-            _limpiar_vinculo_reinspeccion(vehiculo)
-        valor_rtm = Decimal(0)
-        comision_soat = Decimal(0)
-        total_cobrado = Decimal(0)
-        
-        # SOAT puede aplicar o no en preventiva
-        if vehiculo_data.tiene_soat:
+        preview_prev = _preview_preventiva_reingreso_por_placa(
+            db,
+            tenant_id=current_user.tenant_id,
+            placa_upper=placa_upper,
+            excluir_vehiculo_id=vehiculo.id,
+        )
+        preview_prev_elegible = bool(preview_prev and preview_prev.get("elegible"))
+        ya_era_preventiva = _es_servicio_preventiva(getattr(vehiculo, "tipo_vehiculo", None))
+        if preview_prev_elegible:
+            if not ya_exenta and preview_prev:
+                _vincular_vehiculo_a_reinspeccion_exenta(vehiculo, preview_prev)
+            valor_rtm = Decimal(0)
+            comision_soat = Decimal(0)
+            total_cobrado = Decimal(0)
+            vehiculo_data.tiene_soat = False
+        elif ya_exenta and ya_era_preventiva and not placa_cambio:
+            valor_rtm = Decimal(0)
+            comision_soat = Decimal(0)
+            total_cobrado = Decimal(0)
+            vehiculo_data.tiene_soat = False
+        else:
+            if ya_exenta:
+                _limpiar_vinculo_reinspeccion(vehiculo)
+            _validar_tope_preventivas_anio(
+                db,
+                tenant_id=current_user.tenant_id,
+                placa_upper=placa_upper,
+                excluir_vehiculo_id=vehiculo.id,
+            )
+            valor_rtm = Decimal(0)
+            comision_soat = Decimal(0)
+            total_cobrado = Decimal(0)
+
+        # SOAT puede aplicar o no en preventiva (no en reingreso $0)
+        if vehiculo_data.tiene_soat and not bool(getattr(vehiculo, "reinspeccion_exenta", False)):
             hoy = date.today()
             comision = resolver_comision_soat(
                 db,
@@ -2967,7 +3179,8 @@ def editar_vehiculo(
                 comision_soat = comision.valor_comision
                 total_cobrado = comision_soat
     else:
-        if ya_exenta and placa_cambio:
+        # Preventiva exenta no puede arrastrar $0 a una RTM (el $0 de anual solo se conserva en MWQ631).
+        if ya_exenta and (placa_cambio or not ya_era_obligatorio):
             _limpiar_vinculo_reinspeccion(vehiculo)
         # REUTILIZAR LÓGICA DE REGISTRO: Calcular tarifa según tipo y antigüedad
         tarifa = calcular_tarifa_por_antiguedad(
@@ -3344,11 +3557,12 @@ def cobrar_vehiculo(
     es_reinspeccion_exenta = bool(getattr(vehiculo, "reinspeccion_exenta", False))
     es_prueba_auditoria = _es_prueba_auditoria(getattr(vehiculo, "tipo_vehiculo", None))
     es_cobro_exento = es_reinspeccion_exenta or es_prueba_auditoria
+    es_preventiva_cobro = _es_servicio_preventiva(getattr(vehiculo, "tipo_vehiculo", None))
     # Red de seguridad: si recepción registró cobro normal pero la placa es elegible
     # a reinpección, no permitir cobrar dinero (caso CZK66E Putumayo).
     if (
         not es_cobro_exento
-        and not _es_servicio_preventiva(getattr(vehiculo, "tipo_vehiculo", None))
+        and not es_preventiva_cobro
         and Decimal(str(vehiculo.total_cobrado or 0)) > 0
     ):
         placa_chk = (vehiculo.placa or "").strip().upper()
@@ -3378,6 +3592,28 @@ def cobrar_vehiculo(
                     "'reingreso por rechazo inicial' o corregir el trámite pendiente (valor $0 / exenta)."
                 ),
             )
+    if not es_cobro_exento and es_preventiva_cobro:
+        placa_chk = (vehiculo.placa or "").strip().upper()
+        preview_prev = _preview_preventiva_reingreso_por_placa(
+            db,
+            tenant_id=current_user.tenant_id,
+            placa_upper=placa_chk,
+            excluir_vehiculo_id=vehiculo.id,
+        )
+        if preview_prev and preview_prev.get("elegible"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Esta placa tiene reingreso de preventiva elegible sin cobro (rechazo reciente). "
+                    "En Recepción debe registrarse como 'reingreso por rechazo inicial'."
+                ),
+            )
+        _validar_tope_preventivas_anio(
+            db,
+            tenant_id=current_user.tenant_id,
+            placa_upper=placa_chk,
+            excluir_vehiculo_id=vehiculo.id,
+        )
     metodo_pago = (
         "reinspeccion_exenta"
         if es_reinspeccion_exenta
@@ -3500,6 +3736,11 @@ def cobrar_vehiculo(
             vehiculo.numero_factura_dian = (
                 vehiculo.numero_factura_dian
                 or f"AUDITORIA-{vehiculo.placa}-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
+            )
+        elif es_preventiva_cobro and tenant_cobra_preventiva_sin_factus(tenant_row):
+            vehiculo.numero_factura_dian = (
+                vehiculo.numero_factura_dian
+                or f"PREVENTIVA-{vehiculo.placa}-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
             )
         elif modo_factus:
             if not cred_factus_ok:

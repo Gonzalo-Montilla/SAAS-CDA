@@ -144,13 +144,15 @@ export const vehiculosApi = {
   consultarElegibilidadReinspeccion: async (
     placa: string,
     excluirVehiculoId?: string | null,
+    opts?: { paraPreventiva?: boolean },
   ): Promise<ReinspeccionElegibilidad> => {
     const cleaned = (placa || '').trim().toUpperCase();
+    const params: Record<string, string | boolean> = {};
+    if (excluirVehiculoId) params.excluir_vehiculo_id = excluirVehiculoId;
+    if (opts?.paraPreventiva) params.para_preventiva = true;
     const response = await apiClient.get<ReinspeccionElegibilidad>(
       `/vehiculos/reinspeccion/elegibilidad/${encodeURIComponent(cleaned)}`,
-      excluirVehiculoId
-        ? { params: { excluir_vehiculo_id: excluirVehiculoId } }
-        : undefined,
+      Object.keys(params).length ? { params } : undefined,
     );
     return response.data;
   },

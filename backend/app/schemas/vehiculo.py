@@ -446,6 +446,7 @@ class ReinspeccionElegibilidadResponse(BaseModel):
     intentos_totales_permitidos: int = 3
     intentos_restantes: int = 0
     vence_at: Optional[datetime] = None
+    es_ciclo_preventiva: bool = False
 
 
 class VentaSOAT(BaseModel):

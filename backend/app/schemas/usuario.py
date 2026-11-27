@@ -98,6 +98,10 @@ class UsuarioResponse(BaseModel):
         default=False,
         description="Indica si el CDA inspecciona motocarros (alcance RTM).",
     )
+    tenant_preventiva_sin_factus: bool = Field(
+        default=False,
+        description="Si es true, Caja cobra preventiva sin emitir factura electrónica (solo lectura; lo configura CDASoft).",
+    )
 
     model_config = ConfigDict(from_attributes=True)
 

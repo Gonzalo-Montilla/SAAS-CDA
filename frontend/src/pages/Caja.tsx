@@ -1387,6 +1387,8 @@ function ModalCobro({
     retry: false,
   });
   const modoFactus = factusSettings?.modo === 'factus';
+  const preventivaSinFactus = Boolean(tenantUser?.tenant_preventiva_sin_factus);
+  const omitirFacturaPreventiva = Boolean(esPreventiva && preventivaSinFactus);
 
   // Calcular suma del desglose mixto
   const sumaMixto = Object.values(desgloseMixto).reduce((acc, val) => acc + val, 0);
@@ -1395,7 +1397,9 @@ function ModalCobro({
   
   // Validar registros externos; en modo Factus no se exige número DIAN manual (se emite al confirmar)
   const facturaOk =
-    modoFactus || (!loadingFactusSettings && !!numeroFactura.trim());
+    modoFactus ||
+    omitirFacturaPreventiva ||
+    (!loadingFactusSettings && !!numeroFactura.trim());
   const todosRegistrados =
     esCobroExento ||
     (registros.registrado_runt && registros.registrado_sicov && registros.registrado_indra && facturaOk);
@@ -1560,8 +1564,9 @@ function ModalCobro({
       vehiculo_id: vehiculo.id,
       metodo_pago: metodoPago,
       tiene_soat: clientePagaSOAT,
-      numero_factura_dian: modoFactus ? undefined : numeroFactura || undefined,
-      valor_preventiva: esPreventiva ? valorPreventivaNum : undefined,
+      numero_factura_dian:
+        modoFactus || omitirFacturaPreventiva ? undefined : numeroFactura || undefined,
+      valor_preventiva: esPreventiva && !esCobroExento ? valorPreventivaNum : undefined,
       desglose_mixto: desgloseParaEnviar,
       ...registros,
     });
@@ -1706,7 +1711,7 @@ function ModalCobro({
 
             {/* Total a Cobrar */}
             <div className="xl:col-span-3 bg-gradient-to-r from-secondary-600 to-secondary-700 text-white rounded-xl p-6 h-full">
-              {esPreventiva ? (
+              {esPreventiva && !esCobroExento ? (
                 <div>
                   <p className="text-sm opacity-90 mb-3">SERVICIO PREVENTIVA - Ingrese el valor</p>
                   <div className="bg-white rounded-lg p-4 mb-3">
@@ -1739,7 +1744,12 @@ function ModalCobro({
                 <div>
                   <p className="text-sm opacity-90 mb-1">TOTAL A COBRAR</p>
                   <p className="text-4xl font-bold">${formatCurrency(totalAjustado)}</p>
-                  {vehiculo.tiene_soat && (
+                  {esPreventiva && esCobroExento && (
+                    <p className="text-sm opacity-90 mt-2 text-center">
+                      Reingreso de preventiva. No se cobra.
+                    </p>
+                  )}
+                  {!esCobroExento && vehiculo.tiene_soat && (
                     <div className="mt-3">
                       {clientePagaSOAT ? (
                         <p className="text-sm opacity-90 flex items-center justify-center gap-1">
@@ -2142,7 +2152,9 @@ function ModalCobro({
                 <div>
                   <h4 className="font-bold text-amber-900 flex items-center gap-2">
                     <Receipt className="w-5 h-5" />
-                    {modoFactus ? (
+                    {omitirFacturaPreventiva ? (
+                      <>Preventiva sin factura electrónica</>
+                    ) : modoFactus ? (
                       <>Factura electrónica (Factus)</>
                     ) : (
                       <>
@@ -2151,16 +2163,19 @@ function ModalCobro({
                     )}
                   </h4>
                   <p className="text-xs text-amber-700">
-                    {modoFactus
-                      ? 'Al confirmar el cobro se emitirá la factura en Factus y el número quedará en el recibo.'
-                      : 'Registro obligatorio para facturación (número manual)'}
+                    {omitirFacturaPreventiva
+                      ? 'Este CDA cobra la preventiva sin emitir factura a la DIAN. Queda un número interno en el recibo.'
+                      : modoFactus
+                        ? 'Al confirmar el cobro se emitirá la factura en Factus y el número quedará en el recibo.'
+                        : 'Registro obligatorio para facturación (número manual)'}
                   </p>
                 </div>
               </div>
-              {modoFactus ? (
+              {omitirFacturaPreventiva || modoFactus ? (
                 <div className="rounded-lg bg-white border border-amber-200 px-4 py-3 text-sm text-amber-900">
-                  No debes ingresar número aquí: se generará al confirmar con las credenciales configuradas en
-                  Ajustes.
+                  {omitirFacturaPreventiva
+                    ? 'No debes ingresar número DIAN: el cobro queda como PREVENTIVA-placa-fecha.'
+                    : 'No debes ingresar número aquí: se generará al confirmar con las credenciales configuradas en Ajustes.'}
                 </div>
               ) : (
                 <div className="flex gap-3">
@@ -2196,7 +2211,7 @@ function ModalCobro({
               <div className="mt-4 p-3 bg-yellow-50 border-2 border-yellow-200 rounded-lg">
                 <p className="text-sm font-semibold text-yellow-800 flex items-center gap-2">
                   <AlertTriangle className="w-5 h-5" />
-                  {modoFactus
+                  {modoFactus || omitirFacturaPreventiva
                     ? 'Debes marcar los registros en RUNT, SICOV e INDRA para confirmar el cobro'
                     : 'Debes marcar los 4 registros (incluido número DIAN) para confirmar el cobro'}
                 </p>

@@ -1294,14 +1294,26 @@ def generar_email_rechazo_reinspeccion_cliente(
     *,
     correo_contacto_cda: str | None = None,
     telefono_contacto_cda: str | None = None,
+    es_preventiva: bool = False,
 ) -> str:
-    """Email para notificar rechazo y ventana de reinspección sin costo."""
+    """Email de rechazo: RTM anual o preventiva, con las condiciones y ventana sin cobro."""
     safe_cda = html.escape(_display_cda(nombre_cda))
     safe_cliente = html.escape(_display_cliente(nombre_cliente))
     safe_placa = html.escape((placa or "").strip().upper())
     safe_obs = html.escape((observacion_rechazo or "").strip() or "Sin observación adicional registrada.")
     safe_correo = html.escape((correo_contacto_cda or "").strip())
     safe_tel = html.escape((telefono_contacto_cda or "").strip())
+
+    if es_preventiva:
+        titulo = f"Resultado de inspección preventiva - {safe_placa}"
+        nombre_servicio = "inspección preventiva"
+        ventana_sin_costo = "reingreso de preventiva sin costo"
+        cupo_sin_cobro = "un (1) reingreso sin cobro"
+    else:
+        titulo = f"Resultado de inspección RTM - {safe_placa}"
+        nombre_servicio = "inspección técnico-mecánica"
+        ventana_sin_costo = "reinspección sin costo"
+        cupo_sin_cobro = "una (1) reinspección sin cobro"
 
     contacto_block = ""
     if safe_correo or safe_tel:
@@ -1323,16 +1335,16 @@ def generar_email_rechazo_reinspeccion_cliente(
     <p>Recibe un cordial saludo de <strong>{safe_cda}</strong>.</p>
     <p>
         Te informamos que el vehículo de placa <strong>{safe_placa}</strong>
-        <strong>no aprobó</strong> la inspección técnico-mecánica en esta oportunidad.
+        <strong>no aprobó</strong> la {nombre_servicio} en esta oportunidad.
     </p>
     <p>
         Nuestro personal técnico <strong>ya te indicó de manera clara y detallada las razones del rechazo</strong>,
         para que puedas realizar las correcciones necesarias con tranquilidad.
     </p>
     <div class="highlight">
-        Puedes presentarte nuevamente a <strong>reinspección sin costo</strong> dentro de los
+        Puedes presentarte nuevamente a <strong>{ventana_sin_costo}</strong> dentro de los
         <strong>15 días calendario</strong> siguientes al primer intento.<br/>
-        Durante ese periodo, cuentas con <strong>una (1) reinspección sin cobro</strong>.
+        Durante ese periodo, cuentas con <strong>{cupo_sin_cobro}</strong>.
     </div>
     <p><strong>Observación registrada en el sistema:</strong><br/>{safe_obs}</p>
     <p>Si deseas, estaremos atentos para orientarte en tu reingreso y acompañarte en el proceso.</p>
@@ -1343,7 +1355,7 @@ def generar_email_rechazo_reinspeccion_cliente(
     </p>
     """
     return _render_email_corporativo(
-        title=f"Resultado de inspección RTM - {safe_placa}",
+        title=titulo,
         body_html=body_html,
         label=f"Calidad - {safe_cda}",
     )
