@@ -6,10 +6,23 @@ En Windows, ``ZoneInfo("America/Bogota")`` falla si no está instalado el paquet
 """
 from __future__ import annotations
 
-from datetime import timedelta, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from zoneinfo import ZoneInfo
 
 from app.core.config import settings
+
+
+def utc_naive_now() -> datetime:
+    """Instante UTC sin tzinfo. Así Postgres (sesión Bogotá o UTC) no convierte al guardar."""
+    return datetime.now(dt_timezone.utc).replace(tzinfo=None)
+
+
+def as_naive_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone(dt_timezone.utc).replace(tzinfo=None)
 
 
 def zoneinfo_from_name(tz_name: str | None):

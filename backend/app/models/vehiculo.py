@@ -104,7 +104,7 @@ class VehiculoProceso(Base):
     caja_id = Column(UUID(as_uuid=True), ForeignKey("cajas.id"), nullable=True)
     registrado_por = Column(UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=False)
     cobrado_por = Column(UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=True)
-    fecha_registro = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    fecha_registro = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), nullable=False)
     
     # Relaciones
     caja = relationship("Caja", back_populates="vehiculos")

@@ -14,6 +14,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.timezone_utils import as_naive_utc, utc_naive_now
 from app.models.caja import MovimientoCaja
 from app.models.recaudo import (
     ALIAS_CANAL_CUENTA_PRINCIPAL,
@@ -205,7 +206,7 @@ def anular_recaudo_de_movimientos(
     ids = [mid for mid in movimiento_ids if mid]
     if not ids:
         return 0
-    ahora = datetime.now(timezone.utc).replace(tzinfo=None)
+    ahora = utc_naive_now()
     rows = (
         db.query(MovimientoRecaudo)
         .filter(
@@ -231,7 +232,7 @@ def asentar_recaudo_de_movimientos(
     canal_transferencia: str | None,
 ) -> list[MovimientoRecaudo]:
     creados: list[MovimientoRecaudo] = []
-    ahora = datetime.now(timezone.utc).replace(tzinfo=None)
+    ahora = utc_naive_now()
     for mov in movimientos:
         if getattr(mov, "anulado", False):
             continue
@@ -257,7 +258,7 @@ def asentar_recaudo_de_movimientos(
             movimiento_caja_id=mov.id,
             vehiculo_id=mov.vehiculo_id,
             caja_id=mov.caja_id,
-            fecha_movimiento=ahora,
+            fecha_movimiento=as_naive_utc(getattr(mov, "created_at", None)) or ahora,
             created_by=created_by,
         )
         db.add(rec)

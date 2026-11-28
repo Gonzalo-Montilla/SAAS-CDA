@@ -46,7 +46,7 @@ class Caja(Base):
     usuario_id = Column(UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=False)
     
     # Apertura
-    fecha_apertura = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    fecha_apertura = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), nullable=False)
     monto_inicial = Column(Numeric(10, 2), nullable=False)
     turno = Column(SQLEnum(TurnoEnum), nullable=False)
     
@@ -134,7 +134,7 @@ class MovimientoCaja(Base):
     canal_transferencia = Column(String(20), nullable=True)
     
     # Auditoría
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None), nullable=False)
     created_by = Column(UUID(as_uuid=True), ForeignKey("usuarios.id"))
 
     # Anulación (soft delete para conservar trazabilidad y evitar borrado físico)
