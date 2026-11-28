@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { cargarLogoCDAConDimensiones } from './logoBase64';
 import { formatCOP } from './formatNumber';
-import { formatDate, formatDateTimeShort, formatTime } from './formatDate';
+import { formatDate, formatDateTimeShort, formatTime, parseApiDateTime } from './formatDate';
 import { etiquetaTipoVehiculoMayus } from './formatTipoVehiculo';
 
 interface DatosReciboPagoPDF {
@@ -28,6 +28,7 @@ export interface ReciboPagoPdfResult {
 }
 
 export async function generarPDFReciboPagoParaEnvio(datos: DatosReciboPagoPDF): Promise<ReciboPagoPdfResult> {
+  const fecha = parseApiDateTime(datos.fecha);
   const doc = new jsPDF();
   
   // Cargar logo
@@ -92,7 +93,7 @@ export async function generarPDFReciboPagoParaEnvio(datos: DatosReciboPagoPDF): 
   // Número de recibo
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  const numeroRecibo = `RTM-${datos.fecha.getFullYear()}-${String(Date.now()).slice(-6)}`;
+  const numeroRecibo = `RTM-${fecha.getFullYear()}-${String(Date.now()).slice(-6)}`;
   doc.text(`No. ${numeroRecibo}`, pageWidth - leftMargin, y, { align: 'right' });
   y += 10;
   
@@ -257,7 +258,7 @@ export async function generarPDFReciboPagoParaEnvio(datos: DatosReciboPagoPDF): 
   doc.text(`Generado: ${formatDateTimeShort(new Date())}`, pageWidth / 2, footerY + 7, { align: 'center' });
   
   // Generar nombre de archivo
-  const timestamp = datos.fecha.toISOString().slice(0, 19).replace(/:/g, '-');
+  const timestamp = fecha.toISOString().slice(0, 19).replace(/:/g, '-');
   const nombreArchivo = `Recibo_Pago_${datos.placa}_${timestamp}.pdf`;
 
   const blob = doc.output('blob');
