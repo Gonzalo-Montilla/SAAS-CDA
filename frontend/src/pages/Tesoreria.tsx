@@ -57,7 +57,7 @@ export default function TesoreriaPage() {
     <Layout title="Tesorería - Caja Fuerte">
       <section className="module-hero">
         <p className="module-hero-title flex items-center gap-3">
-          <Vault className="w-7 h-7 text-slate-600" />
+          <Vault className="w-7 h-7 text-primary-600" />
           Tesorería - Caja Fuerte
         </p>
         <p className="module-hero-subtitle">
@@ -215,183 +215,158 @@ function Dashboard({ onVerRecaudo }: { onVerRecaudo: () => void }) {
 
       {/* Alerta de saldo bajo */}
       {alertaSaldoBajo && (
-        <div className="bg-red-50 border-2 border-red-400 rounded-xl p-4">
-          <div className="flex items-center gap-3">
-            <AlertTriangle className="w-8 h-8 text-red-600" />
-            <div>
-              <h3 className="text-lg font-bold text-red-900">
-                Saldo por debajo del umbral mínimo
-              </h3>
-              <p className="text-sm text-red-700">
-                Saldo actual: ${formatCurrency(saldoActual)} | 
-                Umbral mínimo: ${formatCurrency(resumen?.umbral_minimo || 0)}
-              </p>
-            </div>
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50/90 px-4 py-3 text-sm text-red-900">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-red-600" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Saldo de bóveda por debajo del umbral</p>
+            <p className="text-red-800">
+              Actual ${formatCurrency(saldoActual)} · mínimo ${formatCurrency(resumen?.umbral_minimo || 0)}
+            </p>
           </div>
         </div>
       )}
 
       <div className="section-card p-5 sm:p-6">
-        <h3 className="text-xl font-bold mb-1 flex items-center gap-2 text-slate-900">
-          <Vault className="w-6 h-6 text-slate-600" />
-          Dinero del CDA
-        </h3>
-        <p className="text-sm text-slate-500 mb-3">
+        <p className="kpi-label">Dinero del CDA</p>
+        <p className="kpi-value mt-2 break-words tabular-nums">${formatCurrency(dineroCda)}</p>
+        <p className="mt-2 text-sm text-slate-500">
           Efectivo en caja fuerte + recaudo electrónico + cheque y movimientos antiguos que no son venta
         </p>
-        <p className="text-3xl sm:text-5xl font-bold text-slate-900 break-words">
-          ${formatCurrency(dineroCda)}
-        </p>
-        <p className="text-xs text-slate-500 mt-2">
+        <p className="mt-2 text-xs text-slate-400">
           Actualizado: {saldo?.fecha_calculo ? formatDateTimeShort(saldo.fecha_calculo) : ''}
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="section-card p-5 sm:p-6">
-          <h3 className="text-lg font-bold mb-1 flex items-center gap-2 text-slate-900">
-            <Banknote className="w-5 h-5 text-green-600" />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+        <div className="kpi-card">
+          <p className="kpi-label flex items-center gap-1.5">
+            <Banknote className="h-3.5 w-3.5 text-primary-600" />
             Efectivo en caja fuerte
-          </h3>
-          <p className="text-3xl font-bold mb-2 text-slate-900 break-words">
-            ${formatCurrency(efectivoCajaFuerte)}
           </p>
-          <p className="text-sm text-slate-600">
-            Lo físico en la bóveda. Lo alimenta el cierre de caja de la cajera (traslado a tesorería).
+          <p className="kpi-value break-words tabular-nums">${formatCurrency(efectivoCajaFuerte)}</p>
+          <p className="mt-2 text-sm text-slate-500">
+            Lo físico en la bóveda. Lo alimenta el cierre de caja.
           </p>
         </div>
 
-        <div className="section-card p-5 sm:p-6">
-          <h3 className="text-lg font-bold mb-1 flex items-center gap-2 text-slate-900">
-            <Smartphone className="w-5 h-5 text-slate-600" />
+        <div className="kpi-card">
+          <p className="kpi-label flex items-center gap-1.5">
+            <Smartphone className="h-3.5 w-3.5 text-primary-600" />
             Recaudo electrónico
-          </h3>
-          <p className="text-3xl font-bold mb-2 text-slate-900 break-words">
-            ${formatCurrency(recaudoSaldo)}
           </p>
-          <p className="text-sm text-slate-600 mb-3">
-            Saldo en bancos y billeteras: ventas de Caja (también la parte electrónica de un mixto) y los movimientos de tesorería que salen o entran por esas fuentes.
+          <p className="kpi-value break-words tabular-nums">${formatCurrency(recaudoSaldo)}</p>
+          <p className="mt-2 text-sm text-slate-500">
+            Ventas electrónicas de Caja y movimientos de tesorería por esas fuentes.
           </p>
-          <div className="grid grid-cols-3 gap-2 text-xs text-slate-600 mb-3">
-            <div className="rounded-lg bg-slate-50 p-2">
-              <p className="font-semibold text-slate-800 truncate">{nombreCuenta}</p>
-              <p className="text-sm font-bold text-slate-900">
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 p-2">
+              <p className="truncate text-[11px] font-medium uppercase tracking-wide text-slate-500">{nombreCuenta}</p>
+              <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">
                 ${formatCurrency(recaudoResumen?.saldos?.cuenta_principal || 0)}
               </p>
             </div>
-            <div className="rounded-lg bg-slate-50 p-2">
-              <p className="font-semibold text-slate-800">Nequi</p>
-              <p className="text-sm font-bold text-slate-900">
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 p-2">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Nequi</p>
+              <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">
                 ${formatCurrency(recaudoResumen?.saldos?.nequi || 0)}
               </p>
             </div>
-            <div className="rounded-lg bg-slate-50 p-2">
-              <p className="font-semibold text-slate-800">Daviplata</p>
-              <p className="text-sm font-bold text-slate-900">
+            <div className="rounded-lg border border-slate-200/80 bg-slate-50/80 p-2">
+              <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Daviplata</p>
+              <p className="mt-1 text-sm font-bold tabular-nums text-slate-900">
                 ${formatCurrency(recaudoResumen?.saldos?.daviplata || 0)}
               </p>
             </div>
           </div>
-          <p className="text-xs text-slate-500 mb-3">
-            Hoy se cobró ${formatCurrency(recaudoHoy)} en ventas. El saldo de arriba ya descuenta pagos de tesorería (como el de Nequi).
+          <p className="mt-3 text-xs text-slate-500">
+            Hoy se cobró ${formatCurrency(recaudoHoy)} en ventas. El saldo ya descuenta pagos de tesorería.
           </p>
           <button
             type="button"
             onClick={onVerRecaudo}
-            className="btn-pos btn-secondary text-sm inline-flex items-center gap-1"
+            className="btn-corporate-muted mt-3 text-sm inline-flex items-center gap-1"
           >
             Ver detalle en Recaudo
             <ArrowRight className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="section-card p-5 sm:p-6">
-          <h3 className="text-lg font-bold mb-1 flex items-center gap-2 text-slate-900">
-            <Building2 className="w-5 h-5 text-brand-600" />
+        <div className="kpi-card">
+          <p className="kpi-label flex items-center gap-1.5">
+            <Building2 className="h-3.5 w-3.5 text-primary-600" />
             Ingresos que no son venta
-          </h3>
-          <p className="text-3xl font-bold mb-2 text-slate-900 break-words">
-            ${formatCurrency(ingresosNoVenta)}
           </p>
-          <p className="text-sm text-slate-600 mb-3">
-            Cheque y movimientos antiguos. Un préstamo o consignación nueva a Nequi, Daviplata o la cuenta del CDA se registra en Tesorería y mueve el saldo de Recaudo.
+          <p className="kpi-value break-words tabular-nums">${formatCurrency(ingresosNoVenta)}</p>
+          <p className="mt-2 text-sm text-slate-500">
+            Cheque y movimientos antiguos. Un ingreso nuevo a billetera o cuenta mueve Recaudo.
           </p>
-          <div className="space-y-1 text-sm text-slate-700">
-            <div className="flex justify-between">
-              <span>Transferencia</span>
-              <span className="font-semibold">${formatCurrency(desglose?.desglose?.transferencia || 0)}</span>
+          <div className="mt-3 space-y-1.5 text-sm text-slate-700">
+            <div className="flex justify-between gap-3">
+              <span className="text-slate-500">Transferencia</span>
+              <span className="font-semibold tabular-nums">${formatCurrency(desglose?.desglose?.transferencia || 0)}</span>
             </div>
-            <div className="flex justify-between">
-              <span>Consignación</span>
-              <span className="font-semibold">${formatCurrency(desglose?.desglose?.consignacion || 0)}</span>
+            <div className="flex justify-between gap-3">
+              <span className="text-slate-500">Consignación</span>
+              <span className="font-semibold tabular-nums">${formatCurrency(desglose?.desglose?.consignacion || 0)}</span>
             </div>
-            <div className="flex justify-between">
-              <span>Cheque</span>
-              <span className="font-semibold">${formatCurrency(desglose?.desglose?.cheque || 0)}</span>
+            <div className="flex justify-between gap-3">
+              <span className="text-slate-500">Cheque</span>
+              <span className="font-semibold tabular-nums">${formatCurrency(desglose?.desglose?.cheque || 0)}</span>
             </div>
           </div>
-          <p className="text-xs text-slate-500 mt-3">
-            Se registra en Tesorería → Registrar movimiento (no es un cobro de Caja).
-          </p>
         </div>
       </div>
 
-      {/* Grid de resumen */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Ingresos del mes */}
-        <div className="section-card p-5">
-          <p className="text-sm text-emerald-700 mb-1 flex items-center gap-1">
-            <TrendingUp className="w-4 h-4" />
-            Ingresos del mes (caja fuerte)
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+        <div className="kpi-card">
+          <p className="kpi-label flex items-center gap-1.5">
+            <TrendingUp className="h-3.5 w-3.5 text-emerald-600" />
+            Ingresos del mes
           </p>
-          <p className="text-2xl sm:text-3xl font-bold text-emerald-900 break-words">
+          <p className="kpi-value break-words tabular-nums text-emerald-800">
             ${formatCurrency(resumen?.total_ingresos ?? 0)}
           </p>
+          <p className="mt-2 text-xs text-slate-500">Solo caja fuerte</p>
         </div>
-
-        {/* Egresos del mes */}
-        <div className="section-card p-5">
-          <p className="text-sm text-red-700 mb-1 flex items-center gap-1">
-            <TrendingDown className="w-4 h-4" />
-            Egresos del mes (caja fuerte)
+        <div className="kpi-card">
+          <p className="kpi-label flex items-center gap-1.5">
+            <TrendingDown className="h-3.5 w-3.5 text-red-500" />
+            Egresos del mes
           </p>
-          <p className="text-2xl sm:text-3xl font-bold text-red-900 break-words">
+          <p className="kpi-value break-words tabular-nums text-red-800">
             ${formatCurrency(resumen?.total_egresos ?? 0)}
           </p>
+          <p className="mt-2 text-xs text-slate-500">Solo caja fuerte</p>
         </div>
-
-        {/* Movimientos */}
-        <div className="section-card p-5">
-          <p className="text-sm text-slate-600 mb-1 flex items-center gap-1">
-            <FileText className="w-4 h-4" />
-            Movimientos de caja fuerte
+        <div className="kpi-card">
+          <p className="kpi-label flex items-center gap-1.5">
+            <FileText className="h-3.5 w-3.5 text-slate-500" />
+            Movimientos
           </p>
-          <p className="text-3xl font-bold text-slate-900">
-            {resumen?.cantidad_movimientos || 0}
-          </p>
+          <p className="kpi-value tabular-nums">{resumen?.cantidad_movimientos || 0}</p>
+          <p className="mt-2 text-xs text-slate-500">Caja fuerte en el período</p>
         </div>
       </div>
 
       <div className="section-card p-5 sm:p-6">
-          <h3 className="text-xl font-bold text-slate-900 mb-4 flex items-center gap-2">
-            <Banknote className="w-6 h-6 text-green-600" />
-            Efectivo en caja fuerte
+          <h3 className="text-lg font-bold text-slate-900 mb-1 flex items-center gap-2">
+            <Banknote className="w-5 h-5 text-primary-600" />
+            Desglose de efectivo
           </h3>
-          <div className="mb-4 p-4 bg-secondary-100 border-2 border-secondary-400 rounded-lg">
-            <p className="text-sm text-secondary-700 mb-1">Total en Efectivo (libros)</p>
-            <p className="text-3xl font-bold text-secondary-900">
+          <p className="text-sm text-slate-500 mb-4">
+            El detalle por billetes y monedas solo incluye movimientos que registraron denominaciones.
+          </p>
+          <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3">
+            <p className="kpi-label">Total en libros</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
               ${formatCurrency(desglose?.desglose.efectivo ?? desgloseEfectivo?.total_efectivo ?? 0)}
-            </p>
-            <p className="text-xs text-secondary-600 mt-2">
-              Coincide con el saldo por método «efectivo» en tesorería. El detalle por billetes y monedas solo
-              incluye movimientos que registraron desglose.
             </p>
           </div>
 
           {desgloseEfectivo &&
             typeof desgloseEfectivo.total_desglosado === 'number' &&
             Math.abs((desgloseEfectivo.total_efectivo || 0) - desgloseEfectivo.total_desglosado) > 0.5 && (
-              <div className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+              <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-amber-950">
                 Parte del efectivo no tiene desglose por denominación (datos antiguos o migrados).{' '}
                 <span className="font-semibold">
                   Suma del desglose mostrado: ${formatCurrency(desgloseEfectivo.total_desglosado)}
@@ -403,11 +378,12 @@ function Dashboard({ onVerRecaudo }: { onVerRecaudo: () => void }) {
               </div>
             )}
 
-          {desgloseEfectivo && (
+          {desgloseEfectivo &&
+            Object.values(desgloseEfectivo.desglose).some((n) => Number(n) > 0) && (
             <div className="space-y-2">
-              <p className="text-sm font-bold text-slate-700 mb-2 flex items-center gap-1">
-                <Banknote className="w-4 h-4" />
-                Desglose por Denominación:
+              <p className="mb-2 flex items-center gap-1 text-sm font-semibold text-slate-700">
+                <Banknote className="h-4 w-4 text-primary-600" />
+                Desglose por denominación
               </p>
               
               {/* Billetes */}
@@ -493,25 +469,22 @@ function Dashboard({ onVerRecaudo }: { onVerRecaudo: () => void }) {
 
       {/* Últimos movimientos */}
       <div className="section-card p-5 sm:p-6">
-        <h3 className="text-xl font-bold text-slate-900 mb-4 flex items-center gap-2">
-          <Clock className="w-6 h-6 text-primary-600" />
-          Movimientos Recientes
+        <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+          <Clock className="w-5 h-5 text-primary-600" />
+          Movimientos recientes
         </h3>
         {loadingMovimientos ? (
-          <div className="text-center py-8">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600 mx-auto"></div>
-            <p className="text-sm text-slate-500 mt-2">Cargando movimientos recientes...</p>
-          </div>
+          <LoadingSpinner message="Cargando movimientos recientes..." />
         ) : movimientos && movimientos.length > 0 ? (
-          <div className="space-y-3">
+          <div className="space-y-2">
             {movimientos.map((mov) => (
-              <div key={mov.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-lg">
-                <div className="flex-1">
+              <div key={mov.id} className="flex justify-between items-center rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-3">
+                <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1">
-                    <span className={`px-2 py-1 rounded text-xs font-semibold flex items-center gap-1 ${
-                      mov.tipo === 'ingreso' 
-                        ? 'bg-emerald-100 text-emerald-800' 
-                        : 'bg-red-100 text-red-800'
+                    <span className={`badge ${
+                      mov.tipo === 'ingreso'
+                        ? 'badge-success'
+                        : 'badge-danger'
                     }`}>
                       {mov.tipo === 'ingreso' ? (
                         <><ArrowDownCircle className="w-3 h-3" /> Ingreso</>
@@ -546,10 +519,10 @@ function Dashboard({ onVerRecaudo }: { onVerRecaudo: () => void }) {
                     )}
                   </div>
                 </div>
-                <p className={`text-xl font-bold ml-4 ${
-                  mov.tipo === 'ingreso' ? 'text-green-600' : 'text-red-600'
+                <p className={`ml-4 text-lg font-bold tabular-nums ${
+                  mov.tipo === 'ingreso' ? 'text-emerald-700' : 'text-red-700'
                 }`}>
-                  {mov.tipo === 'ingreso' ? '+' : '-'}${formatCurrency(Math.abs(mov.monto))}
+                  {mov.tipo === 'ingreso' ? '+' : '−'}${formatCurrency(Math.abs(mov.monto))}
                 </p>
               </div>
             ))}
@@ -733,46 +706,48 @@ function Recaudo() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-4">
-        <div>
-          <label className="block text-sm font-semibold text-slate-700 mb-1">Desde</label>
-          <input
-            type="date"
-            value={fechaDesde}
-            max={fechaHasta}
-            onChange={(e) => {
-              const v = e.target.value;
-              setFechaDesde(v);
-              if (fechaHasta && v > fechaHasta) setFechaHasta(v);
-            }}
-            className="input-pos"
-          />
-        </div>
-        <div>
-          <label className="block text-sm font-semibold text-slate-700 mb-1">Hasta</label>
-          <input
-            type="date"
-            value={fechaHasta}
-            min={fechaDesde}
-            onChange={(e) => {
-              const v = e.target.value;
-              setFechaHasta(v);
-              if (fechaDesde && v < fechaDesde) setFechaDesde(v);
-            }}
-            className="input-pos"
-          />
-        </div>
-        {showConsolidar && (
-          <label className="inline-flex items-center gap-2 text-sm text-slate-700 pb-2">
+      <div className="section-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-end gap-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">Desde</label>
             <input
-              type="checkbox"
-              checked={consolidarTodas}
-              onChange={(e) => setConsolidarTodas(e.target.checked)}
-              className="rounded border-slate-300"
+              type="date"
+              value={fechaDesde}
+              max={fechaHasta}
+              onChange={(e) => {
+                const v = e.target.value;
+                setFechaDesde(v);
+                if (fechaHasta && v > fechaHasta) setFechaHasta(v);
+              }}
+              className="input-corporate"
             />
-            Ver recaudo consolidado (todas las sedes)
-          </label>
-        )}
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">Hasta</label>
+            <input
+              type="date"
+              value={fechaHasta}
+              min={fechaDesde}
+              onChange={(e) => {
+                const v = e.target.value;
+                setFechaHasta(v);
+                if (fechaDesde && v < fechaDesde) setFechaDesde(v);
+              }}
+              className="input-corporate"
+            />
+          </div>
+          {showConsolidar && (
+            <label className="inline-flex items-center gap-2 pb-3 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={consolidarTodas}
+                onChange={(e) => setConsolidarTodas(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              Ver recaudo consolidado (todas las sedes)
+            </label>
+          )}
+        </div>
       </div>
 
       {mensaje && (
@@ -788,31 +763,30 @@ function Recaudo() {
       )}
 
       <div className="section-card p-5 sm:p-6">
-        <h3 className="text-xl font-bold mb-1 flex items-center gap-2 text-slate-900">
-          <Wallet className="w-6 h-6 text-slate-600" />
+        <p className="kpi-label flex items-center gap-1.5">
+          <Wallet className="h-3.5 w-3.5 text-primary-600" />
           Recaudo cobrado en el período
-        </h3>
-        <p className="text-sm text-slate-500 mb-4">
-          Ventas electrónicas de Caja del {fechaDesde === fechaHasta ? fechaDesde : `${fechaDesde} al ${fechaHasta}`},
-          incluido el tramo electrónico de un pago mixto (débito/crédito a la cuenta; transferencia al destino que eligió el cajero).
-          Un pago de tesorería no baja este total: baja el saldo de esa fuente.
         </p>
         {loadingResumen ? (
-          <LoadingSpinner />
+          <div className="mt-3">
+            <LoadingSpinner />
+          </div>
         ) : (
-          <p className="text-3xl sm:text-5xl font-bold text-slate-900">
-            ${formatCurrency(resumen?.total || 0)}
-          </p>
+          <p className="kpi-value mt-2 tabular-nums">${formatCurrency(resumen?.total || 0)}</p>
         )}
+        <p className="mt-2 text-sm text-slate-500">
+          Ventas electrónicas de Caja del {fechaDesde === fechaHasta ? fechaDesde : `${fechaDesde} al ${fechaHasta}`}.
+          Un pago de tesorería no baja este total; baja el saldo de esa fuente.
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="section-card p-5">
-          <p className="text-sm text-slate-600 mb-1 flex items-center gap-1">
-            <Building2 className="w-4 h-4" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
+        <div className="kpi-card">
+          <p className="kpi-label flex items-center gap-1.5">
+            <Building2 className="h-3.5 w-3.5 text-primary-600" />
             {nombreCuenta}
           </p>
-          <p className="text-2xl font-bold text-slate-900">${formatCurrency(saldoPrincipal)}</p>
+          <p className="kpi-value tabular-nums">${formatCurrency(saldoPrincipal)}</p>
           {puedeEscribir && (
             <div className="mt-2">
               {editandoNombre ? (
@@ -821,13 +795,13 @@ function Recaudo() {
                     type="text"
                     value={nombreEdit}
                     onChange={(e) => setNombreEdit(e.target.value)}
-                    className="input-pos text-sm"
+                    className="input-corporate text-sm"
                     maxLength={80}
                     placeholder="Ej. Davivienda, Bancolombia"
                   />
                   <button
                     type="button"
-                    className="btn-pos btn-primary text-xs"
+                    className="btn-corporate-primary px-3 py-1.5 text-xs"
                     disabled={nombreMutation.isLoading}
                     onClick={() => nombreMutation.mutate(nombreEdit.trim())}
                   >
@@ -835,20 +809,20 @@ function Recaudo() {
                   </button>
                   <button
                     type="button"
-                    className="btn-pos btn-secondary text-xs"
+                    className="btn-corporate-muted px-3 py-1.5 text-xs"
                     onClick={() => setEditandoNombre(false)}
                   >
                     Cancelar
                   </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  className="text-xs text-slate-600 underline"
-                  onClick={() => setEditandoNombre(true)}
-                >
-                  Cambiar banco o nombre de la cuenta
-                </button>
+                  <button
+                    type="button"
+                    className="btn-chip mt-1"
+                    onClick={() => setEditandoNombre(true)}
+                  >
+                    Cambiar nombre de la cuenta
+                  </button>
               )}
             </div>
           )}
@@ -865,19 +839,19 @@ function Recaudo() {
             </p>
           )}
         </div>
-        <div className="section-card p-5">
-          <p className="text-sm text-slate-600 mb-1 flex items-center gap-1">
-            <Smartphone className="w-4 h-4" />
+        <div className="kpi-card">
+          <p className="kpi-label flex items-center gap-1.5">
+            <Smartphone className="h-3.5 w-3.5 text-primary-600" />
             Nequi
           </p>
-          <p className="text-2xl font-bold text-slate-900">${formatCurrency(saldoNequi)}</p>
-          <p className="text-xs text-slate-500 mt-2">
+          <p className="kpi-value tabular-nums">${formatCurrency(saldoNequi)}</p>
+          <p className="mt-2 text-xs text-slate-500">
             Cobrado en el período ${formatCurrency(resumen?.por_destino?.nequi || 0)}
           </p>
           {puedeEscribir && saldoNequi > 0 && (
             <button
               type="button"
-              className="mt-3 btn-pos btn-secondary text-sm inline-flex items-center gap-1"
+              className="btn-corporate-muted mt-3 text-sm inline-flex items-center gap-1"
               onClick={() => abrirBarrido('nequi')}
             >
               Barrer a {nombreCuenta}
@@ -885,19 +859,19 @@ function Recaudo() {
             </button>
           )}
         </div>
-        <div className="section-card p-5">
-          <p className="text-sm text-slate-600 mb-1 flex items-center gap-1">
-            <Smartphone className="w-4 h-4" />
+        <div className="kpi-card">
+          <p className="kpi-label flex items-center gap-1.5">
+            <Smartphone className="h-3.5 w-3.5 text-primary-600" />
             Daviplata
           </p>
-          <p className="text-2xl font-bold text-slate-900">${formatCurrency(saldoDaviplata)}</p>
-          <p className="text-xs text-slate-500 mt-2">
+          <p className="kpi-value tabular-nums">${formatCurrency(saldoDaviplata)}</p>
+          <p className="mt-2 text-xs text-slate-500">
             Cobrado en el período ${formatCurrency(resumen?.por_destino?.daviplata || 0)}
           </p>
           {puedeEscribir && saldoDaviplata > 0 && (
             <button
               type="button"
-              className="mt-3 btn-pos btn-secondary text-sm inline-flex items-center gap-1"
+              className="btn-corporate-muted mt-3 text-sm inline-flex items-center gap-1"
               onClick={() => abrirBarrido('daviplata')}
             >
               Barrer a {nombreCuenta}
@@ -908,8 +882,8 @@ function Recaudo() {
       </div>
 
       {barridoOrigen && puedeEscribir && (
-        <div className="section-card p-5 border-2 border-purple-200">
-          <h3 className="text-lg font-bold text-slate-900 mb-2">
+        <div className="section-card p-5 sm:p-6">
+          <h3 className="text-lg font-bold text-slate-900 mb-1">
             Barrer {barridoOrigen === 'nequi' ? 'Nequi' : 'Daviplata'} a {nombreCuenta}
           </h3>
           <p className="text-sm text-slate-600 mb-4">
@@ -923,7 +897,7 @@ function Recaudo() {
                 min="1"
                 value={barridoMonto}
                 onChange={(e) => setBarridoMonto(e.target.value)}
-                className="input-pos"
+                className="input-corporate"
               />
             </div>
             <div>
@@ -932,14 +906,14 @@ function Recaudo() {
                 type="text"
                 value={barridoComprobante}
                 onChange={(e) => setBarridoComprobante(e.target.value)}
-                className="input-pos"
+                className="input-corporate"
                 maxLength={50}
               />
             </div>
             <div className="flex items-end gap-2">
               <button
                 type="button"
-                className="btn-pos btn-primary"
+                className="btn-corporate-primary px-4"
                 disabled={barridoMutation.isLoading || Number(barridoMonto) <= 0}
                 onClick={() => barridoMutation.mutate()}
               >
@@ -947,7 +921,7 @@ function Recaudo() {
               </button>
               <button
                 type="button"
-                className="btn-pos btn-secondary"
+                className="btn-corporate-muted px-4"
                 onClick={() => setBarridoOrigen(null)}
               >
                 Cancelar
@@ -958,9 +932,9 @@ function Recaudo() {
       )}
 
       {puedeEscribir && rangoUnSoloDia && brutoDatafono > 0 && (
-        <div className="section-card p-5">
+        <div className="section-card p-5 sm:p-6">
           <h3 className="text-lg font-bold text-slate-900 mb-1 flex items-center gap-2">
-            <CreditCard className="w-5 h-5" />
+            <CreditCard className="w-5 h-5 text-primary-600" />
             Conciliar datáfono del día
           </h3>
           <p className="text-sm text-slate-600 mb-4">
@@ -982,7 +956,7 @@ function Recaudo() {
                   min="0"
                   value={netoExtracto}
                   onChange={(e) => setNetoExtracto(e.target.value)}
-                  className="input-pos"
+                  className="input-corporate"
                   placeholder={String(Math.round(brutoDatafono))}
                 />
               </div>
@@ -994,7 +968,7 @@ function Recaudo() {
               </p>
               <button
                 type="button"
-                className="btn-pos btn-primary"
+                className="btn-corporate-primary px-4"
                 disabled={
                   conciliarMutation.isLoading ||
                   netoExtracto === '' ||
@@ -1010,15 +984,14 @@ function Recaudo() {
         </div>
       )}
 
-      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-        En un mixto, el efectivo va al arqueo; débito y crédito a la cuenta principal; la transferencia al destino marcado (Nequi, Daviplata o la cuenta). CrediSmart y Sistecrédito son cartera: no entran a recaudo ni a caja fuerte.
-      </p>
-
-      <div className="section-card p-5">
-        <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-          <CreditCard className="w-5 h-5" />
+      <div className="section-card p-5 sm:p-6">
+        <h3 className="text-lg font-bold text-slate-900 mb-1 flex items-center gap-2">
+          <CreditCard className="w-5 h-5 text-primary-600" />
           Movimientos
         </h3>
+        <p className="mb-4 text-sm text-slate-500">
+          En un mixto, aquí solo entra el tramo electrónico. El efectivo queda en el arqueo de Caja.
+        </p>
         {loadingMovs ? (
           <LoadingSpinner />
         ) : movimientos.length === 0 ? (
@@ -1067,7 +1040,7 @@ function Recaudo() {
                         {puedeEscribir && seAnulaDesdeRecaudo && (
                           <button
                             type="button"
-                            className="text-sm text-red-700 hover:underline"
+                            className="btn-chip hover:border-red-300 hover:bg-red-50 hover:text-red-800"
                             disabled={anularMutation.isLoading}
                             onClick={() => anularMutation.mutate(mov.id)}
                           >
@@ -1482,7 +1455,7 @@ function RegistrarMovimiento() {
     return (
       <div className="max-w-3xl mx-auto">
         <div className="section-card p-6">
-          <div className="bg-red-50 border-2 border-red-200 rounded-lg p-6 text-center">
+          <div className="rounded-xl border border-red-200 bg-red-50/90 p-6 text-center">
             <div className="flex items-center justify-center gap-2 mb-2">
               <AlertTriangle className="w-6 h-6 text-red-600" />
               <p className="text-red-800 font-bold text-lg">
@@ -1494,7 +1467,7 @@ function RegistrarMovimiento() {
             </p>
             <button 
               onClick={() => window.location.reload()} 
-              className="mt-4 btn-pos btn-primary"
+              className="mt-4 btn-corporate-primary px-4"
             >
               Recargar Página
             </button>
@@ -1507,9 +1480,9 @@ function RegistrarMovimiento() {
   return (
     <div className="max-w-3xl mx-auto">
       <div className="section-card p-5 sm:p-6">
-        <h3 className="text-2xl font-bold text-slate-900 mb-6 flex items-center gap-2">
-          <Plus className="w-7 h-7 text-primary-600" />
-          Registrar Movimiento
+        <h3 className="mb-6 flex items-center gap-2 text-lg font-bold text-slate-900">
+          <Plus className="h-5 w-5 text-primary-600" />
+          Registrar movimiento
         </h3>
 
         {feedback && (
@@ -1525,7 +1498,7 @@ function RegistrarMovimiento() {
         )}
 
         {registrarMutation.isError && (
-          <div className="bg-red-50 border-2 border-red-200 rounded-lg p-4 mb-6 flex items-center justify-center gap-2">
+          <div className="mb-6 flex items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50/90 p-4">
             <AlertTriangle className="w-5 h-5 text-red-600" />
             <p className="text-red-800 font-semibold">
               No fue posible registrar el movimiento
@@ -1536,49 +1509,49 @@ function RegistrarMovimiento() {
         <form onSubmit={handleSubmit}>
           {/* Tipo de movimiento */}
           <div className="mb-6">
-            <label className="block text-lg font-bold text-slate-900 mb-3">
-              Tipo de Movimiento
+            <label className="mb-2 block text-sm font-semibold text-slate-800">
+              Tipo de movimiento
             </label>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setTipoMovimiento('ingreso')}
-                className={`p-4 rounded-lg border-2 font-semibold transition-all ${
+                className={`rounded-xl border p-3 font-semibold transition ${
                   tipoMovimiento === 'ingreso'
-                    ? 'border-brand-600 bg-brand-50 text-brand-900 scale-105'
-                    : 'border-gray-300 bg-white text-gray-700 hover:border-brand-400'
+                    ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
                 }`}
               >
-                <ArrowDownCircle className="w-10 h-10 mx-auto mb-2" />
-                <div className="font-bold">INGRESO</div>
-                <div className="text-xs opacity-75">Dinero que entra</div>
+                <ArrowDownCircle className="mx-auto mb-1.5 h-5 w-5" />
+                <div className="text-sm font-bold">Ingreso</div>
+                <div className="text-xs font-normal opacity-80">Dinero que entra</div>
               </button>
               <button
                 type="button"
                 onClick={() => setTipoMovimiento('egreso')}
-                className={`p-4 rounded-lg border-2 font-semibold transition-all ${
+                className={`rounded-xl border p-3 font-semibold transition ${
                   tipoMovimiento === 'egreso'
-                    ? 'border-red-600 bg-red-50 text-red-900 scale-105'
-                    : 'border-gray-300 bg-white text-gray-700 hover:border-red-400'
+                    ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
                 }`}
               >
-                <ArrowUpCircle className="w-10 h-10 mx-auto mb-2" />
-                <div className="font-bold">EGRESO</div>
-                <div className="text-xs opacity-75">Dinero que sale</div>
+                <ArrowUpCircle className="mx-auto mb-1.5 h-5 w-5" />
+                <div className="text-sm font-bold">Egreso</div>
+                <div className="text-xs font-normal opacity-80">Dinero que sale</div>
               </button>
             </div>
           </div>
 
           {/* Categoría */}
           <div className="mb-6">
-            <label className="block text-lg font-bold text-slate-900 mb-3">
+            <label className="mb-2 block text-sm font-semibold text-slate-800">
               Categoría
             </label>
             <select
               value={formData.categoria}
               onChange={(e) => setFormData({ ...formData, categoria: e.target.value })}
               required
-              className="input-pos"
+              className="input-corporate"
             >
               <option value="">Selecciona una categoría</option>
               {categoriasDisponibles.map((cat) => (
@@ -1591,11 +1564,11 @@ function RegistrarMovimiento() {
 
           {/* Monto */}
           <div className="mb-6">
-            <label className="block text-lg font-bold text-slate-900 mb-3">
+            <label className="mb-2 block text-sm font-semibold text-slate-800">
               Monto
             </label>
             <div className="relative">
-              <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl font-bold text-gray-400">$</span>
+              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">$</span>
               <input
                 type="text"
                 inputMode="numeric"
@@ -1610,15 +1583,14 @@ function RegistrarMovimiento() {
                     setFormData({ ...formData, monto: num.toString() });
                   }
                 }}
-                className="input-pos text-2xl text-left font-bold pl-12 pr-4"
+                className="input-corporate pl-10 tabular-nums"
                 placeholder="Ejemplo: 2000000"
                 required
-                style={{ width: '100%' }}
               />
             </div>
             {formData.monto && parseFloat(formData.monto) > 0 && (
-              <p className="mt-2 text-lg text-center text-slate-700 font-semibold">
-                Valor: <span className="text-primary-600">${formatCurrency(parseFloat(formData.monto))}</span>
+              <p className="mt-2 text-sm font-medium text-slate-600">
+                Valor: <span className="font-semibold tabular-nums text-slate-900">${formatCurrency(parseFloat(formData.monto))}</span>
               </p>
             )}
           </div>
@@ -1626,8 +1598,8 @@ function RegistrarMovimiento() {
           {/* Beneficiario (solo para egresos) */}
           {tipoMovimiento === 'egreso' && (
             <>
-              <div className="mb-6 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
-                <label className="block text-sm font-bold text-slate-900 mb-1">
+              <div className="mb-6 rounded-xl border border-slate-200 bg-slate-50/80 p-4">
+                <label className="mb-2 block text-sm font-semibold text-slate-800">
                   Proveedor del catálogo (recomendado)
                 </label>
                 <ProveedorCatalogoPicker
@@ -1647,7 +1619,7 @@ function RegistrarMovimiento() {
                     }))
                   }
                   onClear={() => setFormData((f) => ({ ...f, proveedor_catalogo_id: '' }))}
-                  inputClassName="input-pos"
+                  inputClassName="input-corporate"
                 />
                 <p className="text-xs text-slate-600 mt-2">
                   Busque por nombre, alias o documento. Sin proveedor del catálogo, use la captura manual del RUT.
@@ -1664,14 +1636,14 @@ function RegistrarMovimiento() {
                 />
               )}
               <div className="mb-6">
-                <label className="block text-lg font-bold text-slate-900 mb-3">
+                <label className="mb-2 block text-sm font-semibold text-slate-800">
                   Beneficiario / Pagado a
                 </label>
                 <input
                   type="text"
                   value={formData.beneficiario}
                   onChange={(e) => setFormData({ ...formData, beneficiario: e.target.value })}
-                  className="input-pos"
+                  className="input-corporate"
                   placeholder="Nombre de la persona o entidad"
                   minLength={2}
                   required={!usarCatalogoProveedor}
@@ -1679,7 +1651,7 @@ function RegistrarMovimiento() {
                 />
               </div>
               <div className="mb-6">
-                <label className="block text-lg font-bold text-slate-900 mb-3">
+                <label className="mb-2 block text-sm font-semibold text-slate-800">
                   Tipo de identificación
                 </label>
                 <select
@@ -1687,7 +1659,7 @@ function RegistrarMovimiento() {
                   onChange={(e) =>
                     setFormData({ ...formData, beneficiario_tipo_identificacion: e.target.value })
                   }
-                  className="input-pos"
+                  className="input-corporate"
                   required={!usarCatalogoProveedor}
                   disabled={usarCatalogoProveedor}
                 >
@@ -1700,7 +1672,7 @@ function RegistrarMovimiento() {
                 </select>
               </div>
               <div className="mb-6">
-                <label className="block text-lg font-bold text-slate-900 mb-3">
+                <label className="mb-2 block text-sm font-semibold text-slate-800">
                   Número de identificación
                 </label>
                 <input
@@ -1711,7 +1683,7 @@ function RegistrarMovimiento() {
                   onChange={(e) =>
                     setFormData({ ...formData, beneficiario_numero_identificacion: e.target.value })
                   }
-                  className="input-pos"
+                  className="input-corporate"
                   placeholder="Ej: 1234567890, 900.123.456-7"
                   minLength={4}
                   maxLength={80}
@@ -1724,18 +1696,18 @@ function RegistrarMovimiento() {
                 </p>
               </div>
               <div className="mb-6 rounded-xl border border-slate-200 bg-slate-50/80 p-4 space-y-4">
-                <p className="text-sm font-bold text-slate-900">
+                <p className="text-sm font-semibold text-slate-800">
                   Datos del proveedor para documento soporte (DIAN / Factus)
                 </p>
                 <p className="text-xs text-slate-600">
                   Nombre y documento deben coincidir con el <strong>RUT</strong> del proveedor ante la DIAN.
                 </p>
                 <div>
-                  <label className="block text-sm font-bold text-slate-900 mb-1">Dirección completa</label>
+                  <label className="mb-1 block text-sm font-semibold text-slate-800">Dirección completa</label>
                   <textarea
                     value={formData.beneficiario_direccion}
                     onChange={(e) => setFormData({ ...formData, beneficiario_direccion: e.target.value })}
-                    className="input-pos min-h-[72px]"
+                    className="input-corporate min-h-[72px]"
                     placeholder="Calle, número, barrio, ciudad…"
                     minLength={8}
                     required={!usarCatalogoProveedor}
@@ -1744,26 +1716,26 @@ function RegistrarMovimiento() {
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-bold text-slate-900 mb-1">Correo electrónico</label>
+                    <label className="mb-1 block text-sm font-semibold text-slate-800">Correo electrónico</label>
                     <input
                       type="email"
                       autoComplete="off"
                       value={formData.beneficiario_email}
                       onChange={(e) => setFormData({ ...formData, beneficiario_email: e.target.value })}
-                      className="input-pos"
+                      className="input-corporate"
                       placeholder="proveedor@ejemplo.com"
                       required={!usarCatalogoProveedor}
                       readOnly={usarCatalogoProveedor}
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-bold text-slate-900 mb-1">Celular o teléfono</label>
+                    <label className="mb-1 block text-sm font-semibold text-slate-800">Celular o teléfono</label>
                     <input
                       type="tel"
                       inputMode="tel"
                       value={formData.beneficiario_telefono}
                       onChange={(e) => setFormData({ ...formData, beneficiario_telefono: e.target.value })}
-                      className="input-pos"
+                      className="input-corporate"
                       placeholder="Mínimo 7 dígitos"
                       required={!usarCatalogoProveedor}
                       readOnly={usarCatalogoProveedor}
@@ -1771,14 +1743,14 @@ function RegistrarMovimiento() {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-bold text-slate-900 mb-1">
+                  <label className="mb-1 block text-sm font-semibold text-slate-800">
                     Id municipio Factus del proveedor
                   </label>
                   <input
                     type="text"
                     inputMode="numeric"
                     autoComplete="off"
-                    className="input-pos"
+                    className="input-corporate"
                     placeholder="Ej: 1097"
                     value={formData.beneficiario_factus_municipality_id}
                     onChange={(e) => {
@@ -1799,13 +1771,13 @@ function RegistrarMovimiento() {
 
           {/* Concepto */}
           <div className="mb-6">
-            <label className="block text-lg font-bold text-slate-900 mb-3">
+            <label className="mb-2 block text-sm font-semibold text-slate-800">
               Concepto / Detalle
             </label>
             <textarea
               value={formData.concepto}
               onChange={(e) => setFormData({ ...formData, concepto: e.target.value })}
-              className="input-pos"
+              className="input-corporate"
               rows={3}
               placeholder="Describe el motivo o detalle del pago (sin repetir el número de documento)…"
               minLength={5}
@@ -1815,13 +1787,13 @@ function RegistrarMovimiento() {
 
           {/* Fuente / medio */}
           <div className="mb-6">
-            <label className="block text-lg font-bold text-slate-900 mb-3">
+            <label className="mb-2 block text-sm font-semibold text-slate-800">
               Fuente / medio de pago
             </label>
             <select
               value={formData.metodo_pago}
               onChange={(e) => setFormData({ ...formData, metodo_pago: e.target.value })}
-              className="input-pos"
+              className="input-corporate"
               required
             >
               {!categorias?.metodos_pago || categorias.metodos_pago.length === 0 ? (
@@ -1849,14 +1821,14 @@ function RegistrarMovimiento() {
 
           {/* Número de comprobante */}
           <div className="mb-6">
-            <label className="block text-lg font-bold text-slate-900 mb-3">
-              Número de Comprobante (Opcional)
+            <label className="mb-2 block text-sm font-semibold text-slate-800">
+              Número de comprobante (opcional)
             </label>
             <input
               type="text"
               value={formData.numero_comprobante}
               onChange={(e) => setFormData({ ...formData, numero_comprobante: e.target.value })}
-              className="input-pos"
+              className="input-corporate"
               placeholder="Ej: Factura 12345, Cheque 678"
             />
           </div>
@@ -1865,13 +1837,13 @@ function RegistrarMovimiento() {
           {formData.metodo_pago === 'efectivo' && formData.monto && parseFloat(formData.monto) > 0 && (
             <div className="mb-6">
               {tipoMovimiento === 'egreso' && inventarioDisponible && (
-                <div className="mb-4 bg-brand-50 border border-brand-200 rounded-lg p-4">
-                  <p className="text-sm font-bold text-brand-900 mb-2 flex items-center gap-2">
-                    <Banknote className="w-5 h-5" />
-                    Denominaciones Disponibles en Caja
+                <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3">
+                  <p className="text-sm font-semibold text-slate-900 mb-1 flex items-center gap-2">
+                    <Banknote className="w-4 h-4 text-primary-600" />
+                    Denominaciones disponibles en caja fuerte
                   </p>
-                  <p className="text-xs text-brand-700">
-                    Total efectivo: <span className="font-bold">${formatCurrency(inventarioDisponible.total_efectivo || 0)}</span>
+                  <p className="text-xs text-slate-600">
+                    Total efectivo: <span className="font-semibold tabular-nums text-slate-900">${formatCurrency(inventarioDisponible.total_efectivo || 0)}</span>
                   </p>
                 </div>
               )}
@@ -1908,7 +1880,7 @@ function RegistrarMovimiento() {
                 metodo_pago: 'efectivo',
                 numero_comprobante: '',
               })}
-              className="flex-1 btn-pos btn-secondary"
+              className="flex-1 btn-corporate-muted"
               disabled={registrarMutation.isLoading}
             >
               Limpiar
@@ -1923,7 +1895,7 @@ function RegistrarMovimiento() {
                 formData.concepto.trim().length < 5 ||
                 (tipoMovimiento === 'egreso' && !proveedorDatosCompletos)
               }
-              className="flex-1 btn-pos btn-primary disabled:opacity-50 flex items-center justify-center gap-2"
+              className="flex-1 btn-corporate-primary disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {registrarMutation.isLoading ? 'Registrando...' : (
                 <>
@@ -1938,7 +1910,7 @@ function RegistrarMovimiento() {
 
       {modalConfirmar && (
         <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4"
+          className="modal-overlay p-4 z-[100]"
           role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget && !registrarMutation.isLoading) {
@@ -1956,7 +1928,7 @@ function RegistrarMovimiento() {
             <div className="p-6">
               <h3
                 id="confirmar-tesoreria-titulo"
-                className="text-xl font-bold text-slate-900 flex items-center gap-2 mb-1"
+                className="text-lg font-bold text-slate-900 flex items-center gap-2 mb-1"
               >
                 <Vault className="w-6 h-6 text-primary-600 shrink-0" />
                 Confirmar movimiento en tesorería
@@ -1966,7 +1938,7 @@ function RegistrarMovimiento() {
               </p>
 
               {modalConfirmar.monto > 1_000_000 && (
-                <div className="mb-4 rounded-lg border-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-950 flex gap-2 items-start">
+                <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-sm text-amber-950">
                   <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
                   <span>
                     <strong>Monto elevado:</strong> ${formatCurrency(modalConfirmar.monto)}. Verifica que sea
@@ -1992,7 +1964,7 @@ function RegistrarMovimiento() {
               <div className="flex flex-col-reverse sm:flex-row gap-3 mt-6 pt-4 border-t border-slate-200">
                 <button
                   type="button"
-                  className="flex-1 btn-pos btn-secondary"
+                  className="flex-1 btn-corporate-muted"
                   disabled={registrarMutation.isLoading}
                   onClick={() => setModalConfirmar(null)}
                 >
@@ -2000,7 +1972,7 @@ function RegistrarMovimiento() {
                 </button>
                 <button
                   type="button"
-                  className="flex-1 btn-pos btn-primary flex items-center justify-center gap-2"
+                  className="flex-1 btn-corporate-primary flex items-center justify-center gap-2"
                   disabled={registrarMutation.isLoading}
                   onClick={() => {
                     const payload = modalConfirmar.payload;
@@ -2203,9 +2175,9 @@ function Historial() {
   return (
     <div>
       <div className="section-card p-5 sm:p-6 mb-6">
-        <h3 className="text-2xl font-bold text-slate-900 mb-4 flex items-center gap-2">
-          <Search className="w-6 h-6 text-primary-600" />
-          Filtros
+        <h3 className="mb-4 flex items-center gap-2 text-lg font-bold text-slate-900">
+          <Search className="h-5 w-5 text-primary-600" />
+          Buscar y filtrar
         </h3>
 
         {showConsolidar && (
@@ -2222,28 +2194,31 @@ function Historial() {
         
         {/* Búsqueda de texto */}
         <div className="mb-4">
-          <label className="block text-sm font-medium text-slate-700 mb-2 flex items-center gap-1">
-            <Search className="w-4 h-4" />
-            Buscar en concepto, beneficiario, no. identificación o número de comprobante
+          <label className="mb-1 flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-slate-500">
+            <Search className="h-3.5 w-3.5" />
+            Buscar
           </label>
+          <p className="mb-2 text-xs text-slate-500">
+            Concepto, beneficiario, identificación o número de comprobante
+          </p>
           <input
             type="text"
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
-            className="input-pos"
+            className="input-corporate"
             placeholder="Ej: nómina, factura 123, cheque 456..."
           />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">
               Tipo
             </label>
             <select
               value={filtros.tipo}
               onChange={(e) => setFiltros({ ...filtros, tipo: e.target.value })}
-              className="input-pos"
+              className="input-corporate"
             >
               <option value="">Todos</option>
               <option value="ingreso">Ingresos</option>
@@ -2251,25 +2226,25 @@ function Historial() {
             </select>
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">
               Desde
             </label>
             <input
               type="date"
               value={filtros.fecha_desde}
               onChange={(e) => setFiltros({ ...filtros, fecha_desde: e.target.value })}
-              className="input-pos"
+              className="input-corporate"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">
               Hasta
             </label>
             <input
               type="date"
               value={filtros.fecha_hasta}
               onChange={(e) => setFiltros({ ...filtros, fecha_hasta: e.target.value })}
-              className="input-pos"
+              className="input-corporate"
             />
           </div>
         </div>
@@ -2289,9 +2264,9 @@ function Historial() {
         )}
 
         <div className="flex justify-between items-center mb-4">
-          <h3 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-            <FileText className="w-7 h-7 text-primary-600" />
-            Historial de Movimientos
+          <h3 className="flex items-center gap-2 text-lg font-bold text-slate-900">
+            <FileText className="h-5 w-5 text-primary-600" />
+            Historial de movimientos
           </h3>
           <button
             onClick={exportarExcel}
@@ -2339,10 +2314,8 @@ function Historial() {
                       </div>
                     </td>
                     <td className="align-middle">
-                      <span className={`px-2 py-1 rounded text-xs font-semibold inline-flex items-center gap-1 ${
-                        mov.tipo === 'ingreso'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-red-100 text-red-800'
+                      <span className={`badge ${
+                        mov.tipo === 'ingreso' ? 'badge-success' : 'badge-danger'
                       }`}>
                         {mov.tipo === 'ingreso' ? (
                           <><ArrowDownCircle className="w-3 h-3 shrink-0" /> Ingreso</>
@@ -2377,14 +2350,14 @@ function Historial() {
                     </td>
                     <td className="text-sm align-middle">
                       {mov.anulado ? (
-                        <span className="text-amber-800 font-semibold text-xs">Anulado</span>
+                        <span className="badge badge-warning">Anulado</span>
                       ) : (
-                        <span className="text-emerald-700 font-medium text-xs">Vigente</span>
+                        <span className="badge badge-success">Vigente</span>
                       )}
                     </td>
                     <td
-                      className={`table-enterprise-col-monto text-lg font-bold align-middle ${
-                        mov.anulado ? 'text-slate-500' : mov.tipo === 'ingreso' ? 'text-green-600' : 'text-red-600'
+                      className={`table-enterprise-col-monto text-base font-bold align-middle tabular-nums ${
+                        mov.anulado ? 'text-slate-500' : mov.tipo === 'ingreso' ? 'text-emerald-700' : 'text-red-700'
                       }`}
                     >
                       {mov.tipo === 'ingreso' ? '+' : '-'}${formatCurrency(Math.abs(mov.monto))}
@@ -2395,7 +2368,7 @@ function Historial() {
                           <button
                             type="button"
                             onClick={() => abrirComprobantePreview(mov)}
-                            className="btn-chip border-red-300 bg-red-50 text-red-700 hover:bg-red-100 px-3 py-1 inline-flex items-center gap-1"
+                            className="btn-chip px-3 py-1"
                             title="Ver comprobante de egreso"
                           >
                             <Eye className="w-3 h-3" />
@@ -2404,7 +2377,7 @@ function Historial() {
                         )}
                         {mov.tipo === 'egreso' && !mov.anulado && (
                           <label
-                            className="btn-chip border-slate-300 bg-white text-slate-800 hover:bg-slate-50 px-3 py-1 inline-flex items-center gap-1 cursor-pointer"
+                            className="btn-chip px-3 py-1 cursor-pointer"
                             title="Adjuntar factura de compra del proveedor (PDF o imagen)"
                           >
                             <FileUp className="w-3 h-3" />
@@ -2447,7 +2420,7 @@ function Historial() {
                         {mov.tipo === 'egreso' && mov.tiene_factura_soporte && (
                           <button
                             type="button"
-                            className="btn-chip border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 px-3 py-1 inline-flex items-center gap-1"
+                            className="btn-chip px-3 py-1"
                             title={mov.factura_soporte_nombre || 'Ver factura adjunta'}
                             onClick={() => abrirFacturaPreview(mov)}
                           >
@@ -2459,7 +2432,7 @@ function Historial() {
                           <button
                             type="button"
                             onClick={() => setMovEliminar(mov)}
-                            className="btn-chip border-slate-300 bg-white text-slate-800 hover:bg-red-50 hover:border-red-300 hover:text-red-800 px-3 py-1 inline-flex items-center gap-1"
+                            className="btn-chip px-3 py-1 hover:border-red-300 hover:bg-red-50 hover:text-red-800"
                             title="Anular movimiento y revertir saldo"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -2480,7 +2453,7 @@ function Historial() {
 
       {movEliminar && (
         <div
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-[100] p-4"
+          className="modal-overlay p-4 z-[100]"
           role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget && !anularMutation.isLoading) setMovEliminar(null);
@@ -2517,7 +2490,7 @@ function Historial() {
               <div className="flex flex-col-reverse sm:flex-row gap-3">
                 <button
                   type="button"
-                  className="flex-1 btn-pos btn-secondary"
+                  className="flex-1 btn-corporate-muted"
                   disabled={anularMutation.isLoading}
                   onClick={() => setMovEliminar(null)}
                 >
@@ -2525,7 +2498,7 @@ function Historial() {
                 </button>
                 <button
                   type="button"
-                  className="flex-1 btn-pos btn-primary bg-red-600 border-red-600 hover:bg-red-700"
+                  className="flex-1 btn-corporate-danger"
                   disabled={anularMutation.isLoading}
                   onClick={() => anularMutation.mutate(movEliminar.id)}
                 >
@@ -2539,7 +2512,7 @@ function Historial() {
 
       {docPreview && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4"
+          className="modal-overlay p-4 z-[100]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="doc-preview-titulo"
@@ -2547,7 +2520,7 @@ function Historial() {
             if (e.target === e.currentTarget) cerrarDocPreview();
           }}
         >
-          <div className="bg-white rounded-xl shadow-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+          <div className="modal-content max-w-5xl w-full max-h-[92vh] flex flex-col">
             <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-slate-200 bg-slate-50">
               <h4
                 id="doc-preview-titulo"
@@ -2560,7 +2533,7 @@ function Historial() {
                 <a
                   href={docPreview.blobUrl}
                   download={docPreview.fileName}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-100"
+                  className="btn-corporate-muted px-3 py-2 inline-flex items-center gap-1.5"
                 >
                   <Download className="w-4 h-4" />
                   Descargar
@@ -2568,7 +2541,7 @@ function Historial() {
                 <button
                   type="button"
                   onClick={cerrarDocPreview}
-                  className="p-2 rounded-lg hover:bg-slate-200 text-slate-600"
+                  className="modal-close-btn"
                   aria-label="Cerrar"
                 >
                   <X className="w-5 h-5" />
