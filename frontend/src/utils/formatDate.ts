@@ -1,28 +1,48 @@
 /**
- * Utilidad para formatear fechas en zona horaria de Colombia (America/Bogota)
+ * Fechas de la API: el backend guarda instantes en UTC (DateTime naive).
+ * Hay que interpretarlos como UTC y mostrarlos en America/Bogota.
+ * El VPS no arregla esto: el navegador del CDA sigue viendo el mismo JSON.
  */
 
 const TIMEZONE = 'America/Bogota';
 const LOCALE = 'es-CO';
 
+function hasExplicitOffset(raw: string): boolean {
+  return /z$/i.test(raw) || /[+-]\d{2}:?\d{2}$/.test(raw);
+}
+
 /**
- * Helper: Asegura que la fecha tenga timezone UTC si no tiene ninguno
+ * Convierte un valor de API a Date.
+ * - ISO con Z u offset: se respeta.
+ * - Naive con hora (2026-11-27T23:43:00): UTC.
+ * - Solo día (2026-11-27): mediodía UTC, mismo día civil en Colombia.
  */
-function ensureUTC(date: string | Date | number): string | Date | number {
-  if (typeof date === 'string' && date.includes('T') && !date.endsWith('Z') && !date.includes('+') && !date.includes('-', 10)) {
-    // Si tiene hora pero no timezone, agregar 'Z' para indicar UTC
-    return date + 'Z';
+export function parseApiDateTime(value: string | Date | number): Date {
+  if (value instanceof Date) return value;
+  if (typeof value === 'number') return new Date(value);
+  const raw = String(value).trim();
+  if (!raw) return new Date(NaN);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return new Date(`${raw}T12:00:00.000Z`);
   }
-  return date;
+  if (hasExplicitOffset(raw)) {
+    return new Date(raw);
+  }
+  const withT = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  return new Date(`${withT}Z`);
+}
+
+function ensureUTC(date: string | Date | number): Date {
+  return parseApiDateTime(date);
 }
 
 /**
  * Formatea una fecha completa con hora
- * @param date - Fecha a formatear (string ISO, Date, o timestamp)
- * @returns Fecha formateada: "25 de noviembre de 2025, 2:30 PM"
+ * @returns "25 de noviembre de 2025, 2:30 p. m."
  */
 export function formatDateTime(date: string | Date | number): string {
-  const d = new Date(ensureUTC(date));
+  const d = ensureUTC(date);
+  if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleString(LOCALE, {
     timeZone: TIMEZONE,
     year: 'numeric',
@@ -36,11 +56,11 @@ export function formatDateTime(date: string | Date | number): string {
 
 /**
  * Formatea una fecha completa con hora (versión corta)
- * @param date - Fecha a formatear
- * @returns Fecha formateada: "25/11/2025, 2:30 PM"
+ * @returns "25/11/2025, 2:30 p. m."
  */
 export function formatDateTimeShort(date: string | Date | number): string {
-  const d = new Date(ensureUTC(date));
+  const d = ensureUTC(date);
+  if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleString(LOCALE, {
     timeZone: TIMEZONE,
     year: 'numeric',
@@ -54,11 +74,11 @@ export function formatDateTimeShort(date: string | Date | number): string {
 
 /**
  * Formatea solo la fecha (sin hora)
- * @param date - Fecha a formatear
- * @returns Fecha formateada: "25 de noviembre de 2025"
+ * @returns "25 de noviembre de 2025"
  */
 export function formatDate(date: string | Date | number): string {
-  const d = new Date(ensureUTC(date));
+  const d = ensureUTC(date);
+  if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString(LOCALE, {
     timeZone: TIMEZONE,
     year: 'numeric',
@@ -69,11 +89,11 @@ export function formatDate(date: string | Date | number): string {
 
 /**
  * Formatea solo la fecha (versión corta)
- * @param date - Fecha a formatear
- * @returns Fecha formateada: "25/11/2025"
+ * @returns "25/11/2025"
  */
 export function formatDateShort(date: string | Date | number): string {
-  const d = new Date(ensureUTC(date));
+  const d = ensureUTC(date);
+  if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString(LOCALE, {
     timeZone: TIMEZONE,
     year: 'numeric',
@@ -84,11 +104,11 @@ export function formatDateShort(date: string | Date | number): string {
 
 /**
  * Formatea solo la hora
- * @param date - Fecha a formatear
- * @returns Hora formateada: "2:30 PM"
+ * @returns "2:30 p. m."
  */
 export function formatTime(date: string | Date | number): string {
-  const d = new Date(ensureUTC(date));
+  const d = ensureUTC(date);
+  if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleTimeString(LOCALE, {
     timeZone: TIMEZONE,
     hour: '2-digit',
@@ -99,11 +119,11 @@ export function formatTime(date: string | Date | number): string {
 
 /**
  * Formatea solo la hora (formato 24h)
- * @param date - Fecha a formatear
- * @returns Hora formateada: "14:30"
+ * @returns "14:30"
  */
 export function formatTime24(date: string | Date | number): string {
-  const d = new Date(ensureUTC(date));
+  const d = ensureUTC(date);
+  if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleTimeString(LOCALE, {
     timeZone: TIMEZONE,
     hour: '2-digit',
@@ -114,11 +134,11 @@ export function formatTime24(date: string | Date | number): string {
 
 /**
  * Formatea fecha con día de la semana
- * @param date - Fecha a formatear
- * @returns Fecha formateada: "lunes, 25 de noviembre de 2025"
+ * @returns "lunes, 25 de noviembre de 2025"
  */
 export function formatDateWithWeekday(date: string | Date | number): string {
-  const d = new Date(ensureUTC(date));
+  const d = ensureUTC(date);
+  if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString(LOCALE, {
     timeZone: TIMEZONE,
     weekday: 'long',
@@ -130,26 +150,18 @@ export function formatDateWithWeekday(date: string | Date | number): string {
 
 /**
  * Obtiene la fecha actual en Colombia
- * @returns Date object con la hora actual de Colombia
  */
 export function getNow(): Date {
-  // Crear fecha ajustada a Colombia
-  const now = new Date();
-  const colombiaTime = new Date(now.toLocaleString('en-US', { timeZone: TIMEZONE }));
-  return colombiaTime;
+  return new Date();
 }
 
 /**
- * Formatea una fecha para input type="date" (YYYY-MM-DD)
- * @param date - Fecha a formatear
- * @returns String en formato YYYY-MM-DD
+ * Formatea una fecha para input type="date" (YYYY-MM-DD) en calendario Colombia.
  */
 export function formatDateForInput(date: string | Date | number): string {
-  const d = new Date(date);
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  const d = ensureUTC(date);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE }).format(d);
 }
 
 /** Día calendario actual en Colombia (YYYY-MM-DD), independiente del huso del PC. */

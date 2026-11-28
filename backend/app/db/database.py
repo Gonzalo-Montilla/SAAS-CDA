@@ -67,6 +67,7 @@ def ensure_tenant_baseline_schema(db):
                 nomina_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 motocarro_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 preventiva_sin_factus BOOLEAN NOT NULL DEFAULT FALSE,
+                cuenta_principal_nombre VARCHAR(80),
                 sarlaft_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 sarlaft_mode VARCHAR(20) NOT NULL DEFAULT 'manual',
                 created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
@@ -96,6 +97,7 @@ def ensure_tenant_baseline_schema(db):
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS nomina_enabled BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS motocarro_enabled BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS preventiva_sin_factus BOOLEAN"))
+    db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS cuenta_principal_nombre VARCHAR(80)"))
     # Una sola vez: filas NULL (columna recién creada) con tarifas de motocarro nacen encendidas.
     # No reescribir FALSE en arranques posteriores: el switch SaaS debe poder apagarse.
     db.execute(
@@ -1297,6 +1299,41 @@ def ensure_tesoreria_anulacion_y_enum(db):
             """
             DO $body$
             DECLARE
+              met_typ text;
+              val text;
+            BEGIN
+              SELECT t.typname INTO met_typ
+              FROM pg_attribute a
+              JOIN pg_type t ON a.atttypid = t.oid
+              WHERE a.attrelid = 'movimientos_tesoreria'::regclass
+                AND a.attname = 'metodo_pago'
+                AND a.attnum > 0
+                AND NOT a.attisdropped;
+              IF met_typ IS NULL THEN
+                RETURN;
+              END IF;
+              FOREACH val IN ARRAY ARRAY[
+                'NEQUI', 'nequi',
+                'DAVIPLATA', 'daviplata',
+                'CUENTA_PRINCIPAL', 'cuenta_principal'
+              ]
+              LOOP
+                BEGIN
+                  EXECUTE format('ALTER TYPE %I ADD VALUE %L', met_typ, val);
+                EXCEPTION
+                  WHEN duplicate_object THEN NULL;
+                END;
+              END LOOP;
+            END
+            $body$;
+            """
+        )
+    )
+    db.execute(
+        text(
+            """
+            DO $body$
+            DECLARE
               ing_typ text;
               egr_typ text;
             BEGIN
@@ -1377,6 +1414,121 @@ def ensure_movimiento_caja_anulacion_schema(db):
             """
             CREATE INDEX IF NOT EXISTS idx_movimientos_caja_anulado
             ON movimientos_caja(anulado)
+            """
+        )
+    )
+
+
+def ensure_recaudo_schema(db):
+    """Libro de recaudo electrónico (bancos/billeteras), aparte de caja fuerte."""
+    bind = db.get_bind()
+    if bind.dialect.name != "postgresql":
+        return
+    db.execute(
+        text(
+            "ALTER TABLE movimientos_caja ADD COLUMN IF NOT EXISTS canal_transferencia VARCHAR(20)"
+        )
+    )
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS movimientos_recaudo (
+                id UUID PRIMARY KEY,
+                tenant_id UUID NOT NULL REFERENCES tenants(id),
+                sucursal_id UUID NULL REFERENCES sucursales(id),
+                destino VARCHAR(40) NOT NULL,
+                origen VARCHAR(40) NOT NULL,
+                tipo VARCHAR(20) NOT NULL DEFAULT 'ingreso',
+                monto NUMERIC(12, 2) NOT NULL,
+                concepto TEXT NOT NULL,
+                numero_comprobante VARCHAR(50),
+                grupo_id UUID,
+                movimiento_caja_id UUID NULL REFERENCES movimientos_caja(id) ON DELETE SET NULL,
+                movimiento_tesoreria_id UUID NULL REFERENCES movimientos_tesoreria(id) ON DELETE SET NULL,
+                vehiculo_id UUID NULL REFERENCES vehiculos_proceso(id) ON DELETE SET NULL,
+                caja_id UUID NULL REFERENCES cajas(id) ON DELETE SET NULL,
+                fecha_movimiento TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+                created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NOW(),
+                created_by UUID NOT NULL REFERENCES usuarios(id),
+                anulado BOOLEAN NOT NULL DEFAULT FALSE,
+                motivo_anulacion TEXT,
+                anulado_por UUID NULL REFERENCES usuarios(id),
+                fecha_anulacion TIMESTAMP WITHOUT TIME ZONE
+            )
+            """
+        )
+    )
+    db.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS ix_movimientos_recaudo_tenant_fecha
+            ON movimientos_recaudo(tenant_id, fecha_movimiento DESC)
+            """
+        )
+    )
+    db.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS ix_movimientos_recaudo_tenant_sucursal
+            ON movimientos_recaudo(tenant_id, sucursal_id)
+            """
+        )
+    )
+    db.execute(
+        text(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_movimientos_recaudo_caja_activo
+            ON movimientos_recaudo(movimiento_caja_id)
+            WHERE anulado = FALSE AND movimiento_caja_id IS NOT NULL
+            """
+        )
+    )
+    db.execute(
+        text(
+            "ALTER TABLE movimientos_recaudo ADD COLUMN IF NOT EXISTS tipo VARCHAR(20)"
+        )
+    )
+    db.execute(
+        text(
+            "UPDATE movimientos_recaudo SET tipo = 'ingreso' WHERE tipo IS NULL OR btrim(tipo) = ''"
+        )
+    )
+    db.execute(
+        text(
+            "ALTER TABLE movimientos_recaudo ALTER COLUMN tipo SET DEFAULT 'ingreso'"
+        )
+    )
+    db.execute(
+        text(
+            "ALTER TABLE movimientos_recaudo ADD COLUMN IF NOT EXISTS numero_comprobante VARCHAR(50)"
+        )
+    )
+    db.execute(
+        text("ALTER TABLE movimientos_recaudo ADD COLUMN IF NOT EXISTS grupo_id UUID")
+    )
+    db.execute(
+        text(
+            """
+            CREATE INDEX IF NOT EXISTS ix_movimientos_recaudo_grupo
+            ON movimientos_recaudo(grupo_id)
+            """
+        )
+    )
+    db.execute(
+        text(
+            """
+            ALTER TABLE movimientos_recaudo
+            ADD COLUMN IF NOT EXISTS movimiento_tesoreria_id UUID
+            REFERENCES movimientos_tesoreria(id) ON DELETE SET NULL
+            """
+        )
+    )
+    db.execute(
+        text(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_movimientos_recaudo_tesoreria_activo
+            ON movimientos_recaudo(movimiento_tesoreria_id)
+            WHERE anulado = FALSE AND movimiento_tesoreria_id IS NOT NULL
             """
         )
     )
@@ -3442,6 +3594,7 @@ def init_db():
     from app.models.rtm_reminder import RTMRenewalReminder
     from app.models.sucursal import Sucursal  # noqa: F401 — register model
     from app.models.tesoreria import MovimientoTesoreria, DesgloseEfectivoTesoreria, ConfiguracionTesoreria  # noqa: F401
+    from app.models.recaudo import MovimientoRecaudo  # noqa: F401
     from app.models.factus import TenantFactusSettings, FacturaElectronica  # noqa: F401 — register model
     from app.models.whatsapp import (  # noqa: F401
         TenantWhatsAppConversacion,
@@ -3516,6 +3669,7 @@ def init_db():
         ensure_usuario_sucursales_schema(db)
         ensure_tesoreria_anulacion_y_enum(db)
         ensure_movimiento_caja_anulacion_schema(db)
+        ensure_recaudo_schema(db)
         ensure_movimiento_tesoreria_beneficiario_columns(db)
         ensure_movimiento_caja_beneficiario_columns(db)
         ensure_movimiento_proveedor_contacto_documento_soporte(db)

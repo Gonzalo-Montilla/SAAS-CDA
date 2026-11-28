@@ -90,7 +90,6 @@ type CheckoutSessionsViewTab = 'all' | 'pending' | 'paid' | 'fe_issue';
 const OPENSANCTIONS_CUSTOM_WINDOW = -1;
 const RUNT_CUSTOM_WINDOW = -1;
 const GROK_CUSTOM_WINDOW = -1;
-const BOGOTA_TIME_ZONE = 'America/Bogota';
 const BOGOTA_UTC_OFFSET_HOURS = -5;
 
 const DEFAULT_TENANT_PROFILE_SECTIONS_OPEN: Record<TenantProfileSection, boolean> = {
@@ -1706,10 +1705,10 @@ export default function SaaSBackoffice() {
                 </div>
                 {runtMetricasQuery.data.from_date && runtMetricasQuery.data.to_date && (
                   <p className="text-xs text-slate-500">
-                    Periodo Colombia: {new Date(runtMetricasQuery.data.from_date).toLocaleString('es-CO', { timeZone: BOGOTA_TIME_ZONE })} —{' '}
-                    {new Date(runtMetricasQuery.data.to_date).toLocaleString('es-CO', { timeZone: BOGOTA_TIME_ZONE })}
+                    Periodo Colombia: {formatDateTimeShort(runtMetricasQuery.data.from_date)} —{' '}
+                    {formatDateTimeShort(runtMetricasQuery.data.to_date)}
                     {runtMetricasQuery.data.generated_at
-                      ? ` · Actualizado ${new Date(runtMetricasQuery.data.generated_at).toLocaleTimeString('es-CO', { timeZone: BOGOTA_TIME_ZONE })}`
+                      ? ` · Actualizado ${formatDateTimeShort(runtMetricasQuery.data.generated_at)}`
                       : ''}
                   </p>
                 )}
@@ -2027,10 +2026,10 @@ export default function SaaSBackoffice() {
                 </div>
                 {grokMetricasQuery.data.from_date && grokMetricasQuery.data.to_date && (
                   <p className="text-xs text-slate-500">
-                    Periodo Colombia: {new Date(grokMetricasQuery.data.from_date).toLocaleString('es-CO', { timeZone: BOGOTA_TIME_ZONE })} —{' '}
-                    {new Date(grokMetricasQuery.data.to_date).toLocaleString('es-CO', { timeZone: BOGOTA_TIME_ZONE })}
+                    Periodo Colombia: {formatDateTimeShort(grokMetricasQuery.data.from_date)} —{' '}
+                    {formatDateTimeShort(grokMetricasQuery.data.to_date)}
                     {grokMetricasQuery.data.generated_at
-                      ? ` · Actualizado ${new Date(grokMetricasQuery.data.generated_at).toLocaleTimeString('es-CO', { timeZone: BOGOTA_TIME_ZONE })}`
+                      ? ` · Actualizado ${formatDateTimeShort(grokMetricasQuery.data.generated_at)}`
                       : ''}
                   </p>
                 )}
@@ -2415,10 +2414,10 @@ export default function SaaSBackoffice() {
                   </div>
                 </div>
                 <p className="text-xs text-slate-500">
-                  Periodo Colombia: {new Date(opensanctionsUsageQuery.data.from_date).toLocaleString('es-CO', { timeZone: BOGOTA_TIME_ZONE })} —{' '}
-                  {new Date(opensanctionsUsageQuery.data.to_date).toLocaleString('es-CO', { timeZone: BOGOTA_TIME_ZONE })}
+                  Periodo Colombia: {formatDateTimeShort(opensanctionsUsageQuery.data.from_date)} —{' '}
+                  {formatDateTimeShort(opensanctionsUsageQuery.data.to_date)}
                   {opensanctionsUsageQuery.data.generated_at
-                    ? ` · Actualizado ${new Date(opensanctionsUsageQuery.data.generated_at).toLocaleTimeString('es-CO', { timeZone: BOGOTA_TIME_ZONE })}`
+                    ? ` · Actualizado ${formatDateTimeShort(opensanctionsUsageQuery.data.generated_at)}`
                     : ''}
                   {' · '}TRM EUR/COP: {opensanctionsUsageQuery.data.trm_cop.toLocaleString('es-CO')}
                   {' · '}Proveedor: {formatEur(opensanctionsUsageQuery.data.cost_per_call_eur)} / llamada
@@ -3739,7 +3738,7 @@ export default function SaaSBackoffice() {
                               {isExpanded ? 'Ocultar' : 'Ver'}
                             </button>
                           </td>
-                          <td>{new Date(log.created_at).toLocaleString()}</td>
+                          <td>{formatDateTimeShort(log.created_at)}</td>
                           <td>
                             <span className="inline-flex rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">
                               {log.action}
@@ -3877,7 +3876,7 @@ export default function SaaSBackoffice() {
                           {u.mfa_enabled ? 'Activo' : 'Inactivo'}
                         </span>
                       </td>
-                      <td>{u.bloqueado_hasta ? `Hasta ${new Date(u.bloqueado_hasta).toLocaleString()}` : 'No'}</td>
+                      <td>{u.bloqueado_hasta ? `Hasta ${formatDateTimeShort(u.bloqueado_hasta)}` : 'No'}</td>
                       <td className="table-enterprise-col-actions">
                         <div className="flex flex-wrap items-center justify-end gap-2">
                           <button

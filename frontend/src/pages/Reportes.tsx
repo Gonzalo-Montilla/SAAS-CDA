@@ -25,6 +25,7 @@ import {
   colombiaTodayYmd,
   firstDayOfMonthYmd,
   formatDateTime,
+  formatDateTimeShort,
 } from '../utils/formatDate';
 
 const ReportesIngresosChart = lazy(() => import('../components/ReportesIngresosChart'));
@@ -979,7 +980,7 @@ export default function ReportesPage() {
         totalCobrado: v.total_cobrado,
         metodoPago: v.metodo_pago || 'efectivo',
         numeroFacturaDIAN: v.numero_factura_dian || '',
-        fecha: v.fecha_pago ? new Date(v.fecha_pago) : new Date(),
+        fecha: v.fecha_pago || new Date(),
         nombreCajero: v.cajero_nombre?.trim() || user?.nombre_completo || 'Cajero',
         logoUrl: brand.logoSrc,
       });
@@ -2131,12 +2132,7 @@ export default function ReportesPage() {
                       <td className="px-3 py-2.5 text-slate-600">{r.sucursal_nombre ?? '—'}</td>
                       <td className="px-3 py-2.5 capitalize text-slate-700">{r.turno}</td>
                       <td className="px-3 py-2.5 text-slate-700">
-                        {r.fecha_cierre
-                          ? new Date(r.fecha_cierre).toLocaleString('es-CO', {
-                              dateStyle: 'short',
-                              timeStyle: 'short',
-                            })
-                          : '—'}
+                        {r.fecha_cierre ? formatDateTimeShort(r.fecha_cierre) : '—'}
                       </td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{formatCOP(r.monto_inicial)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-slate-800">
@@ -2261,12 +2257,7 @@ export default function ReportesPage() {
                 {(provisionIvaData?.ventas || []).map((v) => (
                   <tr key={v.vehiculo_id} className="border-t border-slate-100 hover:bg-slate-50/80">
                     <td className="px-3 py-2.5 text-slate-700">
-                      {v.fecha_pago
-                        ? new Date(v.fecha_pago).toLocaleString('es-CO', {
-                            dateStyle: 'short',
-                            timeStyle: 'short',
-                          })
-                        : '—'}
+                      {v.fecha_pago ? formatDateTimeShort(v.fecha_pago) : '—'}
                     </td>
                     <td className="px-3 py-2.5 font-semibold text-slate-900">{v.placa}</td>
                     <td className="px-3 py-2.5 text-slate-700">
@@ -2385,12 +2376,7 @@ export default function ReportesPage() {
                 {(facturacionContingenciaData?.items || []).map((item) => (
                   <tr key={item.vehiculo_id} className="border-t border-slate-100 hover:bg-slate-50/80">
                     <td className="px-3 py-2.5 text-slate-700">
-                      {item.fecha_pago
-                        ? new Date(item.fecha_pago).toLocaleString('es-CO', {
-                            dateStyle: 'short',
-                            timeStyle: 'short',
-                          })
-                        : '—'}
+                      {item.fecha_pago ? formatDateTimeShort(item.fecha_pago) : '—'}
                     </td>
                     <td className="px-3 py-2.5 font-semibold text-slate-900">{item.placa}</td>
                     <td className="px-3 py-2.5 text-slate-700">
@@ -2735,12 +2721,7 @@ export default function ReportesPage() {
                             <p>
                               <span className="font-medium text-slate-600">Factura electrónica:</span>{' '}
                               {m.factura_emitida_por}
-                              {m.factura_emitida_en
-                                ? ` · ${new Date(m.factura_emitida_en).toLocaleString('es-CO', {
-                                    dateStyle: 'short',
-                                    timeStyle: 'short',
-                                  })}`
-                                : ''}
+                              {m.factura_emitida_en ? ` · ${formatDateTimeShort(m.factura_emitida_en)}` : ''}
                               {m.factura_pdf_archivado ? (
                                 <span className="text-emerald-700 font-medium"> · PDF archivado</span>
                               ) : null}
@@ -2757,12 +2738,7 @@ export default function ReportesPage() {
                               {m.factura_correccion_motivo
                                 ? ` · motivo ${m.factura_correccion_motivo}`
                                 : ''}
-                              {m.factura_correccion_at
-                                ? ` · ${new Date(m.factura_correccion_at).toLocaleString('es-CO', {
-                                    dateStyle: 'short',
-                                    timeStyle: 'short',
-                                  })}`
-                                : ''}
+                              {m.factura_correccion_at ? ` · ${formatDateTimeShort(m.factura_correccion_at)}` : ''}
                               {m.factura_correccion_factura_original
                                 ? ` · Orig: ${m.factura_correccion_factura_original}`
                                 : ''}
@@ -2779,10 +2755,7 @@ export default function ReportesPage() {
                               <span className="font-medium text-slate-600">Documento soporte:</span>{' '}
                               {m.documento_soporte_emitido_por}
                               {m.documento_soporte_emitido_en
-                                ? ` · ${new Date(m.documento_soporte_emitido_en).toLocaleString('es-CO', {
-                                    dateStyle: 'short',
-                                    timeStyle: 'short',
-                                  })}`
+                                ? ` · ${formatDateTimeShort(m.documento_soporte_emitido_en)}`
                                 : ''}
                               {m.documento_soporte_pdf_archivado ? (
                                 <span className="text-emerald-700 font-medium"> · PDF archivado</span>
@@ -2821,12 +2794,7 @@ export default function ReportesPage() {
                           <div className="mt-1">
                             <p>
                               {m.anulado_por ? `Por: ${m.anulado_por}` : 'Por: N/A'}
-                              {m.fecha_anulacion
-                                ? ` · ${new Date(m.fecha_anulacion).toLocaleString('es-CO', {
-                                    dateStyle: 'short',
-                                    timeStyle: 'short',
-                                  })}`
-                                : ''}
+                              {m.fecha_anulacion ? ` · ${formatDateTimeShort(m.fecha_anulacion)}` : ''}
                             </p>
                             {m.motivo_anulacion ? <p className="mt-0.5">Motivo: {m.motivo_anulacion}</p> : null}
                           </div>

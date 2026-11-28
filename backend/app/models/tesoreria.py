@@ -41,11 +41,14 @@ class CategoriaEgresoTesoreria(str, enum.Enum):
 
 
 class MetodoPagoTesoreria(str, enum.Enum):
-    """Métodos de pago en tesorería"""
+    """Fuentes de tesorería: efectivo (caja fuerte) o recaudo electrónico."""
     EFECTIVO = "efectivo"
     TRANSFERENCIA = "transferencia"
     CHEQUE = "cheque"
     CONSIGNACION = "consignacion"
+    NEQUI = "nequi"
+    DAVIPLATA = "daviplata"
+    CUENTA_PRINCIPAL = "cuenta_principal"
 
 
 class MovimientoTesoreria(Base):

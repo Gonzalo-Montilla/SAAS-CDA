@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import type { Usuario } from '../types';
 import AccessRestrictedModal from './AccessRestrictedModal';
+import { formatDateTimeShort } from '../utils/formatDate';
 
 const SOFT_KEY = 'cdasoft_billing_soft_dismissed_session';
 
@@ -40,7 +41,7 @@ export default function TenantBillingOverlays() {
 
   if (gate === 'soft' && !dismissedSoft) {
     const softGraceEndLabel = billing.soft_grace_ends_at
-      ? ` Fin de gracia: ${new Date(billing.soft_grace_ends_at).toLocaleString('es-CO')}.`
+      ? ` Fin de gracia: ${formatDateTimeShort(billing.soft_grace_ends_at)}.`
       : '';
     return (
       <AccessRestrictedModal

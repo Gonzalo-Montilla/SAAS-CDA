@@ -102,6 +102,10 @@ class UsuarioResponse(BaseModel):
         default=False,
         description="Si es true, Caja cobra preventiva sin emitir factura electrónica (solo lectura; lo configura CDASoft).",
     )
+    tenant_cuenta_principal_nombre: str = Field(
+        default="Cuenta principal",
+        description="Nombre del banco o cuenta principal del CDA (p. ej. Bancolombia, Davivienda).",
+    )
 
     model_config = ConfigDict(from_attributes=True)
 

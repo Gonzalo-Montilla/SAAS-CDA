@@ -16,7 +16,7 @@ import { isGerenteOrAdmin } from '../utils/roles';
 import { useBrand } from '../contexts/BrandContext';
 import { useToast } from '../contexts/ToastContext';
 import { formatCurrency } from '../utils/formatNumber';
-import { formatDateTimeShort, formatTime24, formatDateWithWeekday } from '../utils/formatDate';
+import { formatDateTimeShort, formatTime24, formatDateWithWeekday, formatDateShort, formatDateForInput, colombiaTodayYmd, parseApiDateTime } from '../utils/formatDate';
 import { etiquetaTipoVehiculo, etiquetaTipoVehiculoMayus } from '../utils/formatTipoVehiculo';
 import { extractApiErrorMessage } from '../utils/apiError';
 import type { CajaApertura, MovimientoCaja, PosReceiptSettings, Vehiculo } from '../types';
@@ -59,13 +59,6 @@ import {
   Printer
 } from 'lucide-react';
 
-const formatLocalDate = (d: Date): string => {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
 /** Mismos valores que tesorería / backend `BENEFICIARIO_TIPOS_IDENTIFICACION_TESORERIA`. */
 /** NIT primero por uso frecuente en proveedores jurídicos. */
 const TIPOS_IDENTIFICACION_BENEFICIARIO_CAJA = [
@@ -76,6 +69,74 @@ const TIPOS_IDENTIFICACION_BENEFICIARIO_CAJA = [
   'PASAPORTE',
   'P.E.P',
 ] as const;
+
+type CanalTransferencia = 'nequi' | 'daviplata' | 'cuenta_principal';
+
+function requiereCanalTransferencia(
+  metodo: string,
+  desglose?: Record<string, number>,
+): boolean {
+  if (metodo === 'transferencia') return true;
+  if (metodo === 'mixto' && Number(desglose?.transferencia || 0) > 0) return true;
+  return false;
+}
+
+function mixtoDesgloseValido(desglose: Record<string, number>, total: number): boolean {
+  const valores = Object.values(desglose).map((v) => Number(v) || 0);
+  const suma = valores.reduce((acc, val) => acc + val, 0);
+  const metodosConValor = valores.filter((v) => v > 0).length;
+  return Math.abs(suma - total) < 1 && metodosConValor >= 2;
+}
+
+function SelectorCanalTransferencia({
+  value,
+  onChange,
+  enMixto = false,
+}: {
+  value: CanalTransferencia | '';
+  onChange: (canal: CanalTransferencia) => void;
+  enMixto?: boolean;
+}) {
+  const { user } = useAuth();
+  const nombreCuenta = (
+    user && 'tenant_cuenta_principal_nombre' in user
+      ? String(user.tenant_cuenta_principal_nombre || '')
+      : ''
+  ).trim() || 'Cuenta principal';
+  const canales: { id: CanalTransferencia; nombre: string }[] = [
+    { id: 'nequi', nombre: 'Nequi' },
+    { id: 'daviplata', nombre: 'Daviplata' },
+    { id: 'cuenta_principal', nombre: nombreCuenta },
+  ];
+  return (
+    <div className="mt-3 p-3 bg-purple-50 border border-purple-200 rounded-lg">
+      <p className="text-sm font-semibold text-purple-900 mb-2">
+        {enMixto
+          ? '¿A dónde llegó esta transferencia del mixto?'
+          : '¿A dónde llegó la transferencia?'}
+      </p>
+      <div className="grid grid-cols-3 gap-2">
+        {canales.map((canal) => (
+          <button
+            key={canal.id}
+            type="button"
+            onClick={() => onChange(canal.id)}
+            className={`p-2 rounded-lg border-2 text-sm font-semibold ${
+              value === canal.id
+                ? 'border-purple-600 bg-white text-purple-900 ring-2 ring-purple-600/20'
+                : 'border-purple-200 bg-white/70 text-purple-800 hover:border-purple-400'
+            }`}
+          >
+            {canal.nombre}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-purple-800 mt-2">
+        Nequi y Daviplata quedan en esa billetera. {nombreCuenta} es la cuenta bancaria del CDA.
+      </p>
+    </div>
+  );
+}
 
 const saveBlobAsFile = (blob: Blob, filename: string): void => {
   if (!blob || blob.size === 0) {
@@ -136,7 +197,6 @@ const renderPosReceiptHtml = (payload: PosReceiptPrintPayload): string => {
   const footMarginTop = is58 ? 8 : 10;
   const footLineHeight = is58 ? 1.35 : 1.45;
   const logoMaxHeight = is58 ? 56 : 70;
-  const fecha = new Date(payload.fechaCobroISO);
   const clienteRows = [
     ['PLACA', payload.placa],
     ['TIPO', etiquetaTipoVehiculoMayus(payload.tipoVehiculo)],
@@ -151,7 +211,7 @@ const renderPosReceiptHtml = (payload: PosReceiptPrintPayload): string => {
   const controlRows = [
     ['PAGO', payload.metodoPago.replaceAll('_', ' ').toUpperCase()],
     ['FACTURA', payload.numeroFacturaDIAN || 'PENDIENTE'],
-    ['FECHA', `${formatDateWithWeekday(fecha)} ${formatTime24(fecha)}`],
+    ['FECHA', `${formatDateWithWeekday(payload.fechaCobroISO)} ${formatTime24(payload.fechaCobroISO)}`],
     ['CAJERO', payload.cajeroNombre.toUpperCase()],
   ];
   const renderRows = (rows: string[][]): string =>
@@ -489,8 +549,8 @@ export default function CajaPage() {
   }
 
   // Calcular horas desde apertura
-  const horasDesdeApertura = cajaActiva 
-    ? (Date.now() - new Date(cajaActiva.fecha_apertura).getTime()) / (1000 * 60 * 60)
+  const horasDesdeApertura = cajaActiva
+    ? (Date.now() - parseApiDateTime(cajaActiva.fecha_apertura).getTime()) / (1000 * 60 * 60)
     : 0;
   const cajaAbiertaMuchoTiempo = horasDesdeApertura > 10;
 
@@ -683,6 +743,8 @@ export default function CajaPage() {
           onSuccess={() => {
             setMostrarModalVentaSOAT(false);
             queryClient.invalidateQueries({ queryKey: ['caja-resumen-tiempo-real'] });
+            queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-resumen'] });
+            queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-movimientos'] });
           }}
         />
       )}
@@ -771,12 +833,7 @@ function AperturaCaja() {
           </div>
           <p className="text-sm text-gray-600 mb-4 flex items-center gap-2">
             <Clock className="w-4 h-4" />
-            {new Date(ultimaCaja.fecha_cierre).toLocaleDateString('es-CO', {
-              weekday: 'long', 
-              year: 'numeric', 
-              month: 'long', 
-              day: 'numeric' 
-            })}
+            {formatDateWithWeekday(ultimaCaja.fecha_cierre)}
           </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
             <div className="bg-white rounded-lg p-4 text-center">
@@ -1356,6 +1413,7 @@ function ModalCobro({
     credismart: 0,
     sistecredito: 0,
   });
+  const [canalTransferencia, setCanalTransferencia] = useState<CanalTransferencia | ''>('');
 
   const valorPreventivaNum = Number(valorPreventiva || 0);
 
@@ -1392,8 +1450,9 @@ function ModalCobro({
 
   // Calcular suma del desglose mixto
   const sumaMixto = Object.values(desgloseMixto).reduce((acc, val) => acc + val, 0);
-  // Tolerancia de 1 peso para errores de redondeo
-  const desgloseMixtoValido = metodoPago === 'mixto' ? Math.abs(sumaMixto - totalAjustado) < 1 : true;
+  const metodosMixtoConValor = Object.values(desgloseMixto).filter((v) => Number(v) > 0).length;
+  const desgloseMixtoValido =
+    metodoPago === 'mixto' ? mixtoDesgloseValido(desgloseMixto, totalAjustado) : true;
   
   // Validar registros externos; en modo Factus no se exige número DIAN manual (se emite al confirmar)
   const facturaOk =
@@ -1407,7 +1466,12 @@ function ModalCobro({
   // Validar que si es preventiva, tenga valor
   const preventivaTieneValor = esCobroExento ? true : (esPreventiva ? valorPreventivaNum > 0 : true);
   
-  const puedeConfirmarCobro = todosRegistrados && preventivaTieneValor && desgloseMixtoValido;
+  const canalTransferenciaOk =
+    esCobroExento ||
+    !requiereCanalTransferencia(metodoPago, desgloseMixto) ||
+    Boolean(canalTransferencia);
+  const puedeConfirmarCobro =
+    todosRegistrados && preventivaTieneValor && desgloseMixtoValido && canalTransferenciaOk;
 
   useEffect(() => {
     return () => {
@@ -1529,6 +1593,9 @@ function ModalCobro({
           return;
         }
         queryClient.invalidateQueries({ queryKey: ['vehiculos-pendientes'] });
+        queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-resumen'] });
+        queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-movimientos'] });
+        queryClient.invalidateQueries({ queryKey: ['caja-resumen-tiempo-real'] });
       }, 300);
       
       // Siempre cerrar modal de cobro tras confirmar.
@@ -1553,6 +1620,22 @@ function ModalCobro({
   });
 
   const handleCobrar = () => {
+    if (metodoPago === 'mixto' && !desgloseMixtoValido) {
+      showToast(
+        'warning',
+        'Desglose incompleto',
+        'En pago mixto usa al menos 2 métodos y la suma debe coincidir con el total a cobrar.',
+      );
+      return;
+    }
+    if (requiereCanalTransferencia(metodoPago, desgloseMixto) && !canalTransferencia) {
+      showToast(
+        'warning',
+        'Destino de transferencia',
+        'Indica si la transferencia fue a Nequi, Daviplata o la cuenta principal del CDA. Sin eso Recaudo no puede asentarla.',
+      );
+      return;
+    }
     // Filtrar desglose mixto para solo enviar métodos con valor > 0
     const desgloseParaEnviar = metodoPago === 'mixto'
       ? Object.fromEntries(
@@ -1568,6 +1651,7 @@ function ModalCobro({
         modoFactus || omitirFacturaPreventiva ? undefined : numeroFactura || undefined,
       valor_preventiva: esPreventiva && !esCobroExento ? valorPreventivaNum : undefined,
       desglose_mixto: desgloseParaEnviar,
+      canal_transferencia: canalTransferencia || undefined,
       ...registros,
     });
   };
@@ -1818,7 +1902,12 @@ function ModalCobro({
                 <button
                   key={metodo.id}
                   type="button"
-                  onClick={() => setMetodoPago(metodo.id)}
+                  onClick={() => {
+                    setMetodoPago(metodo.id);
+                    if (metodo.id !== 'transferencia' && metodo.id !== 'mixto') {
+                      setCanalTransferencia('');
+                    }
+                  }}
                   ref={metodo.id === 'efectivo' ? metodoPagoFocusRef : undefined}
                   className={`p-4 rounded-lg border-2 font-semibold transition-all ${getMetodoStyles(metodo.id, metodoPago)}`}
                 >
@@ -1858,6 +1947,12 @@ function ModalCobro({
                   <span><strong>Pago Electrónico:</strong> El dinero va directo a cuenta bancaria, NO se cuenta en el arqueo de caja</span>
                 </p>
               </div>
+            )}
+            {metodoPago === 'transferencia' && (
+              <SelectorCanalTransferencia
+                value={canalTransferencia}
+                onChange={setCanalTransferencia}
+              />
             )}
             {metodoPago === 'credismart' && (
               <div className="mt-3 p-3 bg-orange-50 border border-orange-200 rounded-lg">
@@ -1986,9 +2081,24 @@ function ModalCobro({
                     </div>
                   </div>
                 </div>
+
+                {Number(desgloseMixto.transferencia || 0) > 0 && (
+                  <>
+                    <SelectorCanalTransferencia
+                      value={canalTransferencia}
+                      onChange={setCanalTransferencia}
+                      enMixto
+                    />
+                    {!canalTransferencia && (
+                      <p className="mt-2 text-sm font-semibold text-red-700">
+                        Obligatorio: elige Nequi, Daviplata o la cuenta del CDA. Sin destino esa plata no entra a Recaudo.
+                      </p>
+                    )}
+                  </>
+                )}
                 
                 <div className={`p-3 rounded-lg border-2 ${
-                  Math.abs(sumaMixto - totalAjustado) < 1
+                  desgloseMixtoValido
                     ? 'bg-green-50 border-green-300' 
                     : 'bg-yellow-50 border-yellow-300'
                 }`}>
@@ -2002,7 +2112,12 @@ function ModalCobro({
                       <span className="text-red-600 font-bold">${formatCurrency(totalAjustado - sumaMixto)}</span>
                     </div>
                   )}
-                  {Math.abs(sumaMixto - totalAjustado) < 1 && (
+                  {Math.abs(sumaMixto - totalAjustado) < 1 && metodosMixtoConValor < 2 && (
+                    <p className="mt-2 text-sm font-semibold text-red-700">
+                      El mixto necesita al menos 2 métodos con valor. Si todo va por uno solo, elige ese método arriba.
+                    </p>
+                  )}
+                  {desgloseMixtoValido && (
                     <p className="text-xs text-green-700 mt-1 flex items-center gap-1">
                       <CheckCircle2 className="w-4 h-4" />
                       ¡Monto correcto!
@@ -2010,10 +2125,13 @@ function ModalCobro({
                   )}
                 </div>
                 
-                <div className="mt-3 p-2 bg-white border border-teal-200 rounded text-xs text-teal-800">
+                <div className="mt-3 p-2 bg-white border border-teal-200 rounded text-xs text-teal-800 space-y-1">
                   <p className="flex items-start gap-1">
                     <Banknote className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                    <span>Solo el <strong>efectivo</strong> se contará en el arqueo de caja</span>
+                    <span>Solo el <strong>efectivo</strong> entra al arqueo de caja.</span>
+                  </p>
+                  <p>
+                    Débito y crédito van a Recaudo (cuenta principal). La transferencia va a Nequi, Daviplata o la cuenta, según lo que marques. CrediSmart y Sistecrédito son cartera.
                   </p>
                 </div>
               </div>
@@ -2222,6 +2340,14 @@ function ModalCobro({
                 <p className="text-sm font-semibold text-red-800 flex items-center gap-2">
                   <AlertTriangle className="w-5 h-5" />
                   Debes ingresar un valor mayor a $0 para servicio PREVENTIVA
+                </p>
+              </div>
+            )}
+            {!canalTransferenciaOk && (
+              <div className="mt-4 p-3 bg-red-50 border-2 border-red-200 rounded-lg">
+                <p className="text-sm font-semibold text-red-800 flex items-center gap-2">
+                  <AlertTriangle className="w-5 h-5" />
+                  Falta el destino de la transferencia (Nequi, Daviplata o cuenta del CDA)
                 </p>
               </div>
             )}
@@ -3100,7 +3226,7 @@ function CierreCaja({ cajaId, onCerrado }: { cajaId: string, onCerrado: () => vo
       // Descargar PDF generado por el backend
       try {
         const blob = await cajasApi.descargarComprobanteCierre(cajaCerrada.id);
-        saveBlobAsFile(blob, `comprobante_cierre_caja_${formatLocalDate(new Date())}.pdf`);
+        saveBlobAsFile(blob, `comprobante_cierre_caja_${colombiaTodayYmd()}.pdf`);
         showToast('success', 'Caja cerrada', 'El comprobante se descargó correctamente.');
       } catch (error: any) {
         try {
@@ -3108,7 +3234,7 @@ function CierreCaja({ cajaId, onCerrado }: { cajaId: string, onCerrado: () => vo
           const ultimaCerrada = await cajasApi.obtenerUltimaCerrada();
           if (ultimaCerrada?.caja_id) {
             const blob = await cajasApi.descargarComprobanteCierre(ultimaCerrada.caja_id);
-            saveBlobAsFile(blob, `comprobante_cierre_caja_${formatLocalDate(new Date())}.pdf`);
+            saveBlobAsFile(blob, `comprobante_cierre_caja_${colombiaTodayYmd()}.pdf`);
             showToast('success', 'Caja cerrada', 'Comprobante descargado en segundo intento.');
             return;
           }
@@ -3947,15 +4073,7 @@ function HistorialCajas() {
   }
 
   const etiquetaResumen = rangoAplicado
-    ? `Cierres entre ${new Date(rangoAplicado.desde + 'T12:00:00').toLocaleDateString('es-CO', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })} y ${new Date(rangoAplicado.hasta + 'T12:00:00').toLocaleDateString('es-CO', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })} · hasta 200 registros`
+    ? `Cierres entre ${formatDateShort(rangoAplicado.desde)} y ${formatDateShort(rangoAplicado.hasta)} · hasta 200 registros`
     : `Últimas ${cajasArray.length} cajas (por apertura)`;
 
   if (cajasArray.length === 0) {
@@ -4180,7 +4298,7 @@ function HistorialCajas() {
                             const blob = await cajasApi.descargarComprobanteCierre(caja.id);
                             saveBlobAsFile(
                               blob,
-                              `comprobante_cierre_${caja.turno}_${formatLocalDate(new Date(caja.fecha_cierre!))}.pdf`,
+                              `comprobante_cierre_${caja.turno}_${formatDateForInput(caja.fecha_cierre!)}.pdf`,
                             );
                           } catch (error) {
                             console.error('Error al descargar PDF:', error);
@@ -4547,12 +4665,7 @@ function VehiculosCobradosHoy({
 
   const toInputDate = (iso?: string): string => {
     if (!iso) return '';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
+    return formatDateForInput(iso);
   };
 
   const vehiculosFiltrados = useMemo(() => {
@@ -5060,7 +5173,7 @@ function ModalCorregirFacturaEmitida({ vehiculo, onClose }: { vehiculo: Vehiculo
                           {item.estado === 'failed' ? 'Fallida' : 'Completada'}
                         </span>
                         <span className="text-[11px] text-slate-500">
-                          {new Date(item.created_at).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' })}
+                          {formatDateTimeShort(item.created_at)}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-700">
@@ -5135,19 +5248,21 @@ function ModalCambiarMetodoPago({ vehiculo, onClose }: { vehiculo: Vehiculo, onC
 
   const [nuevoMetodo, setNuevoMetodo] = useState(metodoActual);
   const [motivo, setMotivo] = useState('');
+  const [canalTransferencia, setCanalTransferencia] = useState<CanalTransferencia | ''>('');
   const [desgloseMixto, setDesgloseMixto] = useState<Record<string, number>>(() =>
     buildDesgloseInicial(metodoActual === 'mixto' ? '' : metodoActual)
   );
 
   const sumaMixto = Object.values(desgloseMixto).reduce((a, b) => a + (Number(b) || 0), 0);
+  const metodosMixtoConValor = Object.values(desgloseMixto).filter((v) => Number(v) > 0).length;
   const desgloseMixtoValido =
-    nuevoMetodo === 'mixto'
-      ? Math.abs(sumaMixto - totalCobrado) < 1 &&
-        Object.values(desgloseMixto).filter((v) => Number(v) > 0).length >= 2
-      : true;
+    nuevoMetodo === 'mixto' ? mixtoDesgloseValido(desgloseMixto, totalCobrado) : true;
 
   const seleccionarMetodo = (metodoId: string) => {
     setNuevoMetodo(metodoId);
+    if (metodoId !== 'transferencia' && metodoId !== 'mixto') {
+      setCanalTransferencia('');
+    }
     if (metodoId === 'mixto') {
       setDesgloseMixto(buildDesgloseInicial(metodoActual === 'mixto' ? '' : metodoActual));
     }
@@ -5161,7 +5276,13 @@ function ModalCambiarMetodoPago({ vehiculo, onClose }: { vehiculo: Vehiculo, onC
               Object.entries(desgloseMixto).filter(([, valor]) => Number(valor) > 0)
             )
           : undefined;
-      return vehiculosApi.cambiarMetodoPago(vehiculo.id, nuevoMetodo, motivo, desgloseParaEnviar);
+      return vehiculosApi.cambiarMetodoPago(
+        vehiculo.id,
+        nuevoMetodo,
+        motivo,
+        desgloseParaEnviar,
+        canalTransferencia || undefined,
+      );
     },
     onSuccess: (data) => {
       showToast(
@@ -5177,6 +5298,8 @@ function ModalCambiarMetodoPago({ vehiculo, onClose }: { vehiculo: Vehiculo, onC
         queryClient.invalidateQueries({ queryKey: ['caja-resumen'] });
         queryClient.invalidateQueries({ queryKey: ['movimientos-caja'] });
         queryClient.invalidateQueries({ queryKey: ['vehiculos-por-metodo'] });
+        queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-resumen'] });
+        queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-movimientos'] });
       }, 300);
 
       onClose();
@@ -5201,6 +5324,14 @@ function ModalCambiarMetodoPago({ vehiculo, onClose }: { vehiculo: Vehiculo, onC
         'warning',
         'Desglose incompleto',
         'En pago mixto usa al menos 2 métodos y la suma debe coincidir con el total cobrado.',
+      );
+      return;
+    }
+    if (requiereCanalTransferencia(nuevoMetodo, desgloseMixto) && !canalTransferencia) {
+      showToast(
+        'warning',
+        'Destino de transferencia',
+        'Indica si la transferencia fue a Nequi, Daviplata o la cuenta principal del CDA.',
       );
       return;
     }
@@ -5239,9 +5370,12 @@ function ModalCambiarMetodoPago({ vehiculo, onClose }: { vehiculo: Vehiculo, onC
   ];
 
   const canalSeleccionado = metodosPago.find((m) => m.id === nuevoMetodo)?.canal;
+  const canalTransferenciaOk =
+    !requiereCanalTransferencia(nuevoMetodo, desgloseMixto) || Boolean(canalTransferencia);
   const puedeConfirmar =
     motivo.length >= 10 &&
     desgloseMixtoValido &&
+    canalTransferenciaOk &&
     (nuevoMetodo !== metodoActual || nuevoMetodo === 'mixto');
 
   return (
@@ -5322,9 +5456,15 @@ function ModalCambiarMetodoPago({ vehiculo, onClose }: { vehiculo: Vehiculo, onC
                     : canalSeleccionado === 'Electrónico'
                       ? 'El ajuste impacta conciliación bancaria.'
                       : canalSeleccionado === 'Combinado'
-                        ? 'Solo la parte en efectivo impacta el arqueo; el resto va por su canal.'
+                        ? 'El efectivo va al arqueo. Débito, crédito y transferencia van a Recaudo (tesorería) según el destino que marques.'
                         : 'El ajuste impacta cartera del CDA.'}
                 </div>
+                {nuevoMetodo === 'transferencia' && (
+                  <SelectorCanalTransferencia
+                    value={canalTransferencia}
+                    onChange={setCanalTransferencia}
+                  />
+                )}
               </div>
 
               {nuevoMetodo === 'mixto' && (
@@ -5374,6 +5514,21 @@ function ModalCambiarMetodoPago({ vehiculo, onClose }: { vehiculo: Vehiculo, onC
                     ))}
                   </div>
 
+                  {Number(desgloseMixto.transferencia || 0) > 0 && (
+                    <>
+                      <SelectorCanalTransferencia
+                        value={canalTransferencia}
+                        onChange={setCanalTransferencia}
+                        enMixto
+                      />
+                      {!canalTransferencia && (
+                        <p className="mt-2 text-sm font-semibold text-red-700">
+                          Obligatorio: elige Nequi, Daviplata o la cuenta del CDA. Sin destino esa plata no entra a Recaudo.
+                        </p>
+                      )}
+                    </>
+                  )}
+
                   <div
                     className={`p-3 rounded-lg border-2 ${
                       desgloseMixtoValido
@@ -5385,13 +5540,18 @@ function ModalCambiarMetodoPago({ vehiculo, onClose }: { vehiculo: Vehiculo, onC
                       <span className="font-semibold">Total ingresado:</span>
                       <span className="text-lg font-bold">${formatCurrency(sumaMixto)}</span>
                     </div>
-                    {!desgloseMixtoValido && (
+                    {Math.abs(sumaMixto - totalCobrado) >= 1 && (
                       <div className="mt-2 text-sm">
                         <span className="font-semibold">Falta: </span>
                         <span className="text-red-600 font-bold">
                           ${formatCurrency(Math.max(0, totalCobrado - sumaMixto))}
                         </span>
                       </div>
+                    )}
+                    {Math.abs(sumaMixto - totalCobrado) < 1 && metodosMixtoConValor < 2 && (
+                      <p className="mt-2 text-sm font-semibold text-red-700">
+                        El mixto necesita al menos 2 métodos con valor. Si todo va por uno solo, elige ese método arriba.
+                      </p>
                     )}
                     {desgloseMixtoValido && (
                       <p className="text-xs text-green-700 mt-1 flex items-center gap-1">
@@ -5400,8 +5560,11 @@ function ModalCambiarMetodoPago({ vehiculo, onClose }: { vehiculo: Vehiculo, onC
                       </p>
                     )}
                   </div>
-                  <div className="mt-3 p-2 bg-white border border-teal-200 rounded text-xs text-teal-800">
-                    Solo el <strong>efectivo</strong> se contará en el arqueo de caja.
+                  <div className="mt-3 p-2 bg-white border border-teal-200 rounded text-xs text-teal-800 space-y-1">
+                    <p>Solo el <strong>efectivo</strong> entra al arqueo de caja.</p>
+                    <p>
+                      Débito y crédito van a Recaudo (cuenta principal). La transferencia va al destino que marques.
+                    </p>
                   </div>
                 </div>
               )}
@@ -5469,6 +5632,7 @@ function ModalVentaSOAT({ onClose, onSuccess }: { onClose: () => void, onSuccess
     cliente_nombre: '',
     cliente_documento: '',
     metodo_pago: 'efectivo',
+    canal_transferencia: '' as CanalTransferencia | '',
   });
 
   // Calcular comisión automáticamente
@@ -5507,6 +5671,15 @@ function ModalVentaSOAT({ onClose, onSuccess }: { onClose: () => void, onSuccess
       return;
     }
 
+    if (requiereCanalTransferencia(formData.metodo_pago) && !formData.canal_transferencia) {
+      showToast(
+        'warning',
+        'Destino de transferencia',
+        'Indica si la transferencia fue a Nequi, Daviplata o la cuenta principal del CDA.',
+      );
+      return;
+    }
+
     ventaSOATMutation.mutate({
       placa: formData.placa.toUpperCase(),
       tipo_vehiculo: formData.tipo_vehiculo,
@@ -5514,6 +5687,7 @@ function ModalVentaSOAT({ onClose, onSuccess }: { onClose: () => void, onSuccess
       cliente_nombre: formData.cliente_nombre.toUpperCase(),
       cliente_documento: formData.cliente_documento,
       metodo_pago: formData.metodo_pago,
+      canal_transferencia: formData.canal_transferencia || undefined,
     });
   };
 
@@ -5708,7 +5882,14 @@ function ModalVentaSOAT({ onClose, onSuccess }: { onClose: () => void, onSuccess
                     <button
                       key={metodo.id}
                       type="button"
-                      onClick={() => setFormData({ ...formData, metodo_pago: metodo.id })}
+                      onClick={() =>
+                        setFormData({
+                          ...formData,
+                          metodo_pago: metodo.id,
+                          canal_transferencia:
+                            metodo.id === 'transferencia' ? formData.canal_transferencia : '',
+                        })
+                      }
                       className={`p-4 rounded-lg border-2 font-semibold transition-all ${
                         formData.metodo_pago === metodo.id
                           ? 'border-primary-600 bg-primary-50 text-primary-900 scale-105'
@@ -5741,6 +5922,12 @@ function ModalVentaSOAT({ onClose, onSuccess }: { onClose: () => void, onSuccess
                       ? 'Este método se concilia por extracto bancario, no por arqueo físico.'
                       : 'Este método genera cartera (cuenta por cobrar) para seguimiento comercial.'}
                 </div>
+                {formData.metodo_pago === 'transferencia' && (
+                  <SelectorCanalTransferencia
+                    value={formData.canal_transferencia}
+                    onChange={(canal) => setFormData({ ...formData, canal_transferencia: canal })}
+                  />
+                )}
               </div>
             </div>
 
@@ -5756,7 +5943,10 @@ function ModalVentaSOAT({ onClose, onSuccess }: { onClose: () => void, onSuccess
               </button>
               <button
                 type="submit"
-                disabled={ventaSOATMutation.isLoading}
+                disabled={
+                  ventaSOATMutation.isLoading ||
+                  (requiereCanalTransferencia(formData.metodo_pago) && !formData.canal_transferencia)
+                }
                 className="flex-1 btn-pos btn-success disabled:opacity-50 inline-flex items-center justify-center gap-2"
               >
                 {ventaSOATMutation.isLoading ? (

@@ -181,6 +181,76 @@ class ConfiguracionTesoreriaUpdate(BaseModel):
     email_notificacion: Optional[str] = None
 
 
+class RecaudoDestinoTotales(BaseModel):
+    cuenta_principal: Decimal = Decimal(0)
+    nequi: Decimal = Decimal(0)
+    daviplata: Decimal = Decimal(0)
+
+
+class RecaudoCuentaPrincipalDesglose(BaseModel):
+    datafono: Decimal = Decimal(0)
+    transferencia: Decimal = Decimal(0)
+    barrido: Decimal = Decimal(0)
+    comision_datafono: Decimal = Decimal(0)
+
+
+class RecaudoConciliacionDatafono(BaseModel):
+    bruto: Decimal = Decimal(0)
+    comision: Decimal = Decimal(0)
+    neto: Decimal = Decimal(0)
+    conciliado: bool = False
+
+
+class RecaudoResumen(BaseModel):
+    fecha: date
+    fecha_desde: Optional[date] = None
+    fecha_hasta: Optional[date] = None
+    total: Decimal
+    por_destino: RecaudoDestinoTotales
+    cuenta_principal_desglose: RecaudoCuentaPrincipalDesglose
+    saldos: RecaudoDestinoTotales
+    conciliacion_datafono: RecaudoConciliacionDatafono
+    cuenta_principal_nombre: str = "Cuenta principal"
+
+
+class RecaudoCuentaPrincipalNombreUpdate(BaseModel):
+    nombre: str = Field(default="", max_length=80)
+
+
+class RecaudoMovimientoResponse(BaseModel):
+    id: UUID
+    destino: str
+    origen: str
+    tipo: str = "ingreso"
+    monto: Decimal
+    concepto: str
+    numero_comprobante: Optional[str] = None
+    grupo_id: Optional[UUID] = None
+    fecha_movimiento: datetime
+    vehiculo_id: Optional[UUID] = None
+    placa: Optional[str] = None
+    caja_id: Optional[UUID] = None
+    anulado: bool = False
+    movimiento_tesoreria_id: Optional[UUID] = None
+
+
+class RecaudoBarridoCreate(BaseModel):
+    origen_destino: str
+    monto: Decimal = Field(gt=0)
+    numero_comprobante: Optional[str] = Field(default=None, max_length=50)
+    concepto: Optional[str] = Field(default=None, max_length=500)
+
+
+class RecaudoConciliarDatafonoCreate(BaseModel):
+    fecha: date
+    neto_extracto: Decimal = Field(ge=0)
+    concepto: Optional[str] = Field(default=None, max_length=500)
+
+
+class RecaudoAnularRequest(BaseModel):
+    motivo: Optional[str] = Field(default=None, max_length=2000)
+
+
 class EstadisticasTesoreria(BaseModel):
     """Estadísticas generales de tesorería"""
     periodo_inicio: date

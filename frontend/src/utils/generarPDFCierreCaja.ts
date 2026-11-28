@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import type { CajaResumen, Caja, MovimientoCaja } from '../types';
 import { cargarLogoCDAConDimensiones } from './logoBase64';
 import { formatCOP } from './formatNumber';
+import { formatDate, formatDateShort, formatDateTimeShort, formatTime } from './formatDate';
 
 interface DatosCierrePDF {
   caja: Caja;
@@ -78,11 +79,11 @@ export async function generarPDFCierreCaja(datos: DatosCierrePDF) {
   doc.setFontSize(8);
   doc.setFont('helvetica', 'normal');
   
-  const fechaCierre = new Date(datos.caja.fecha_cierre || new Date());
-  const fechaApertura = new Date(datos.caja.fecha_apertura);
+  const fechaCierreRaw = datos.caja.fecha_cierre || new Date();
+  const fechaAperturaRaw = datos.caja.fecha_apertura;
   
-  y = addText(`Fecha: ${fechaCierre.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' })} | Turno: ${datos.caja.turno} | Cajero: ${datos.nombreCajero}`, leftMargin, y, { fontSize: 8 });
-  y = addText(`Apertura: ${fechaApertura.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })} | Cierre: ${fechaCierre.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`, leftMargin, y, { fontSize: 8 });
+  y = addText(`Fecha: ${formatDate(fechaCierreRaw)} | Turno: ${datos.caja.turno} | Cajero: ${datos.nombreCajero}`, leftMargin, y, { fontSize: 8 });
+  y = addText(`Apertura: ${formatTime(fechaAperturaRaw)} | Cierre: ${formatTime(fechaCierreRaw)}`, leftMargin, y, { fontSize: 8 });
   y += 2;
   
   // RESUMEN DEL TURNO
@@ -158,7 +159,7 @@ export async function generarPDFCierreCaja(datos: DatosCierrePDF) {
     
     doc.setFontSize(7);
     datos.egresos.slice(0, 5).forEach((egreso) => { // Máximo 5 gastos en PDF
-      const hora = new Date(egreso.created_at).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+      const hora = formatTime(egreso.created_at);
       const concepto = egreso.concepto.length > 30 ? egreso.concepto.substring(0, 30) + '...' : egreso.concepto;
       
       y = addText(`${hora} ${concepto}`, leftMargin, y, { fontSize: 7 });
@@ -219,10 +220,10 @@ export async function generarPDFCierreCaja(datos: DatosCierrePDF) {
   y = doc.internal.pageSize.getHeight() - 10;
   doc.setFontSize(6);
   doc.setTextColor(150, 150, 150);
-  doc.text(`${new Date().toLocaleString('es-CO')} | ID: ${datos.caja.id.substring(0, 8)}`, pageWidth / 2, y, { align: 'center' });
+  doc.text(`${formatDateTimeShort(new Date())} | ID: ${datos.caja.id.substring(0, 8)}`, pageWidth / 2, y, { align: 'center' });
   
   // Generar nombre del archivo
-  const fechaStr = fechaCierre.toLocaleDateString('es-CO').replace(/\//g, '-');
+  const fechaStr = formatDateShort(fechaCierreRaw).replace(/\//g, '-');
   const nombreArchivo = `Cierre_Caja_${datos.caja.turno}_${fechaStr}.pdf`;
   
   // Descargar PDF

@@ -4,6 +4,7 @@ import { LifeBuoy, Search, Send } from 'lucide-react';
 import Layout from '../components/Layout';
 import apiClient from '../api/client';
 import type { TenantSupportTicketItem } from '../types';
+import { formatDateTimeShort } from '../utils/formatDate';
 
 const statusLabel = (status: string) => {
   const labels: Record<string, string> = {
@@ -43,7 +44,7 @@ export default function Soporte() {
 
   const lastRefreshLabel = useMemo(() => {
     if (!ticketsQuery.dataUpdatedAt) return 'Sin sincronización reciente';
-    return new Date(ticketsQuery.dataUpdatedAt).toLocaleString('es-CO');
+    return formatDateTimeShort(ticketsQuery.dataUpdatedAt);
   }, [ticketsQuery.dataUpdatedAt]);
 
   const ticketsFiltered = useMemo(() => {
@@ -270,7 +271,7 @@ export default function Soporte() {
                     )}
                     {ticketsFiltered.map((ticket) => (
                       <tr key={ticket.id}>
-                        <td>{new Date(ticket.created_at).toLocaleString()}</td>
+                        <td>{formatDateTimeShort(ticket.created_at)}</td>
                         <td>
                           <p className="font-medium text-slate-900">{ticket.title}</p>
                           <p className="text-xs text-slate-500">{ticket.description}</p>
@@ -287,7 +288,7 @@ export default function Soporte() {
                               <p className="text-xs text-slate-700">{ticket.tenant_response_message}</p>
                               {ticket.tenant_responded_at && (
                                 <p className="text-[11px] text-slate-400 mt-1">
-                                  {new Date(ticket.tenant_responded_at).toLocaleString()}
+                                  {formatDateTimeShort(ticket.tenant_responded_at)}
                                 </p>
                               )}
                             </>

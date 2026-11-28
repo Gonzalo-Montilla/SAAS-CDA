@@ -35,6 +35,7 @@ import type {
   CorrectInspectionResultPayload,
 } from '../api/quality';
 import { useBrand } from '../contexts/BrandContext';
+import { formatDateShort, formatDateTimeShort } from '../utils/formatDate';
 import { useToast } from '../contexts/ToastContext';
 import {
   QUALITY_SURVEY_COMMENT_LABEL,
@@ -873,7 +874,7 @@ export default function Calidad() {
                 )}
                 {rows.map((row) => (
                   <tr key={row.id}>
-                    <td>{new Date(row.created_at).toLocaleString()}</td>
+                    <td>{formatDateTimeShort(row.created_at)}</td>
                     <td>{row.cliente_nombre}</td>
                     <td className="text-slate-700 max-w-[160px] truncate" title={row.sucursal_nombre || ''}>
                       {row.sucursal_nombre || '—'}
@@ -884,7 +885,7 @@ export default function Calidad() {
                       <span className={statusClass(row.status)}>{statusLabel(row.status)}</span>
                       {row.status === 'pending' && row.cliente_email && (
                         <p className="text-[11px] text-slate-500 mt-1">
-                          Correo programado: {new Date(row.scheduled_send_at).toLocaleString()}
+                          Correo programado: {formatDateTimeShort(row.scheduled_send_at)}
                         </p>
                       )}
                     </td>
@@ -927,7 +928,7 @@ export default function Calidad() {
                               }`}
                               title={
                                 row.revision_cierre_resultado === 'aprobado' || (!row.revision_cierre_resultado && !!row.certificado_entregado_at)
-                                  ? `Aprobado y entregado: ${row.certificado_entregado_at ? new Date(row.certificado_entregado_at).toLocaleString() : ''}${
+                                  ? `Aprobado y entregado: ${row.certificado_entregado_at ? formatDateTimeShort(row.certificado_entregado_at) : ''}${
                                       row.certificado_entregado_por ? ` · ${row.certificado_entregado_por}` : ''
                                     }`
                                   : `Rechazado: ${row.revision_cierre_observacion || 'Sin observación'}`
@@ -1206,9 +1207,7 @@ export default function Calidad() {
                             className={row.en_riesgo ? 'bg-red-50/70' : undefined}
                           >
                             <td>
-                              {row.responded_at
-                                ? new Date(row.responded_at).toLocaleString()
-                                : '-'}
+                              {row.responded_at ? formatDateTimeShort(row.responded_at) : '-'}
                             </td>
                             <td>
                               <p className="font-medium text-slate-900">{row.cliente_nombre}</p>
@@ -1514,7 +1513,7 @@ export default function Calidad() {
                         </td>
                         <td>{row.cliente_celular || '-'}</td>
                         <td className="max-w-[220px] truncate" title={row.cliente_email || ''}>{row.cliente_email || '-'}</td>
-                        <td>{new Date(row.next_due_at).toLocaleDateString()}</td>
+                        <td>{formatDateShort(row.next_due_at)}</td>
                         <td><span className={urgencyClass(row.days_until_due)}>{row.days_until_due} días</span></td>
                         <td>
                           <select
@@ -1796,7 +1795,7 @@ export default function Calidad() {
                   {manualDetailQuery.data.status === 'pending' && manualDetailQuery.data.cliente_email && (
                     <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 text-center">
                       Envío de correo programado:{' '}
-                      {new Date(manualDetailQuery.data.scheduled_send_at).toLocaleString()}
+                      {formatDateTimeShort(manualDetailQuery.data.scheduled_send_at)}
                     </div>
                   )}
                   {!manualDetailQuery.data.cliente_email && (

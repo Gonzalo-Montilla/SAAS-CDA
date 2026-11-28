@@ -16,6 +16,7 @@ import type {
 } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { isGerenteOrAdmin } from '../utils/roles';
+import { formatDateTimeShort } from '../utils/formatDate';
 
 function money(v: number): string {
   return new Intl.NumberFormat('es-CO', {
@@ -1482,7 +1483,7 @@ export default function Sarlaft() {
                         </button>
                       </div>
                     </td>
-                    <td className="py-2 pr-3 text-slate-500">{new Date(row.created_at).toLocaleString('es-CO')}</td>
+                    <td className="py-2 pr-3 text-slate-500">{formatDateTimeShort(row.created_at)}</td>
                   </tr>
                 ))}
                 {!casesQuery.isLoading && (casesQuery.data || []).length === 0 && (
@@ -1578,7 +1579,7 @@ export default function Sarlaft() {
                         <td className="py-2 pr-3 text-slate-700">{c.status}</td>
                         <td className="py-2 pr-3 text-slate-700">{c.placa || '—'}</td>
                         <td className="py-2 pr-3 text-slate-700">{money(c.transaction_amount_cop)}</td>
-                        <td className="py-2 pr-3 text-slate-500">{new Date(c.created_at).toLocaleString('es-CO')}</td>
+                        <td className="py-2 pr-3 text-slate-500">{formatDateTimeShort(c.created_at)}</td>
                       </tr>
                     ))}
                     {expedienteData.cases.length === 0 && (
@@ -1605,7 +1606,7 @@ export default function Sarlaft() {
                         <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${riskBadgeClass(m.risk_level)}`}>{m.risk_level.toUpperCase()}</span>
                       </div>
                       <p className="mt-1 text-slate-600">
-                        Hits: {m.hits_count} · Score: {Number(m.risk_score || 0).toFixed(2)} · {new Date(m.created_at).toLocaleString('es-CO')}
+                        Hits: {m.hits_count} · Score: {Number(m.risk_score || 0).toFixed(2)} · {formatDateTimeShort(m.created_at)}
                       </p>
                       <div className="mt-1 flex items-center gap-2">
                         <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${m.certificate_code ? 'border border-emerald-200 bg-emerald-50 text-emerald-800' : 'border border-amber-200 bg-amber-50 text-amber-800'}`}>
@@ -1684,7 +1685,7 @@ export default function Sarlaft() {
                         <span className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-slate-700">{a.alert_level}</span>
                       </div>
                       <p className="mt-1 text-slate-600">{a.reason || 'Sin motivo específico.'}</p>
-                      <p className="mt-1 text-slate-500">Decisión: {decisionStatusLabel(a.decision_status)} · {new Date(a.created_at).toLocaleString('es-CO')}</p>
+                      <p className="mt-1 text-slate-500">Decisión: {decisionStatusLabel(a.decision_status)} · {formatDateTimeShort(a.created_at)}</p>
                     </div>
                   ))}
                   {expedienteData.alerts.length === 0 && <p className="text-xs text-slate-500">Sin alertas internas.</p>}
@@ -1740,7 +1741,7 @@ export default function Sarlaft() {
                             </span>
                           )}
                         </td>
-                        <td className="py-2 pr-3 text-slate-500">{new Date(d.created_at).toLocaleString('es-CO')}</td>
+                        <td className="py-2 pr-3 text-slate-500">{formatDateTimeShort(d.created_at)}</td>
                       </tr>
                     ))}
                     {expedienteData.documents.length === 0 && <tr><td className="py-2 text-slate-500" colSpan={5}>Sin documentos asociados.</td></tr>}
@@ -1803,7 +1804,7 @@ export default function Sarlaft() {
               </div>
               <p className="text-[11px] text-slate-500">
                 {internalAlertsQuery.dataUpdatedAt
-                  ? `Actualizado: ${new Date(internalAlertsQuery.dataUpdatedAt).toLocaleString('es-CO')}`
+                  ? `Actualizado: ${formatDateTimeShort(internalAlertsQuery.dataUpdatedAt)}`
                   : 'Sin sincronización aún.'}
               </p>
             </div>
@@ -1896,7 +1897,7 @@ export default function Sarlaft() {
                         </span>
                         {row.reviewed_at && (
                           <p className="text-[11px] text-slate-500">
-                            {new Date(row.reviewed_at).toLocaleString('es-CO')}
+                            {formatDateTimeShort(row.reviewed_at)}
                           </p>
                         )}
                         {row.decision_notes && (
@@ -1954,7 +1955,7 @@ export default function Sarlaft() {
                         </button>
                       </div>
                     </td>
-                    <td className="py-2 pr-3 text-slate-500">{new Date(row.created_at).toLocaleString('es-CO')}</td>
+                    <td className="py-2 pr-3 text-slate-500">{formatDateTimeShort(row.created_at)}</td>
                   </tr>
                 ))}
                 {internalAlertsQuery.isError && (
@@ -2136,7 +2137,7 @@ export default function Sarlaft() {
                           <p className="font-medium">{row.sirel_reference}</p>
                           {row.sirel_sent_at && (
                             <p className="text-[11px] text-slate-500">
-                              {new Date(row.sirel_sent_at).toLocaleString('es-CO')}
+                              {formatDateTimeShort(row.sirel_sent_at)}
                               {row.sirel_sent_by_name ? ` · ${row.sirel_sent_by_name}` : ''}
                             </p>
                           )}
@@ -2279,7 +2280,7 @@ export default function Sarlaft() {
                       key={job.id}
                       className={`border-t border-slate-200 ${selectedBatchJobId === job.id ? 'bg-indigo-50/50' : ''}`}
                     >
-                      <td className="py-2 pr-3 text-slate-700">{new Date(job.created_at).toLocaleString('es-CO')}</td>
+                      <td className="py-2 pr-3 text-slate-700">{formatDateTimeShort(job.created_at)}</td>
                       <td className="py-2 pr-3 text-slate-700">{job.filename}</td>
                       <td className="py-2 pr-3 text-slate-700">{job.dataset}</td>
                       <td className="py-2 pr-3 text-slate-700">{batchJobStatusLabel(job.status)}</td>
@@ -2476,7 +2477,7 @@ export default function Sarlaft() {
                             : 'Generar y previsualizar'}
                       </button>
                     </td>
-                    <td className="py-2 pr-3 text-slate-500">{new Date(row.created_at).toLocaleString('es-CO')}</td>
+                    <td className="py-2 pr-3 text-slate-500">{formatDateTimeShort(row.created_at)}</td>
                   </tr>
                     );
                   })()
@@ -2954,7 +2955,7 @@ export default function Sarlaft() {
                           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Detalle de caso SARLAFT</p>
                           <h3 className="mt-1 text-lg font-semibold text-slate-900">{c.operacion_ref}</h3>
                           <p className="mt-1 text-xs text-slate-500">
-                            Creado {new Date(c.created_at).toLocaleString('es-CO')}
+                            Creado {formatDateTimeShort(c.created_at)}
                           </p>
                         </div>
                         <button

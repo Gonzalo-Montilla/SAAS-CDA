@@ -8,6 +8,7 @@ import AccessRestrictedModal from '../components/AccessRestrictedModal';
 import apiClient from '../api/client';
 import type { Usuario } from '../types';
 import { isGerente, isGerenteOrAdmin } from '../utils/roles';
+import { formatDateShort } from '../utils/formatDate';
 import {
   ClipboardList,
   Wallet,
@@ -84,9 +85,7 @@ export default function Dashboard() {
 
   const formatDate = (iso?: string | null): string => {
     if (!iso) return '';
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleDateString('es-CO');
+    return formatDateShort(iso);
   };
 
   const planLabel = (code?: string | null): string => {

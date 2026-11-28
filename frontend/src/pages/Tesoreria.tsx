@@ -13,6 +13,8 @@ import { proveedoresCatalogoApi } from '../api/proveedoresCatalogo';
 import ProveedorCatalogoPicker from '../components/ProveedorCatalogoPicker';
 import { RetencionEstimadaMotorInline } from '../components/RetencionEstimadaMotorCallout';
 import { formatCurrency } from '../utils/formatNumber';
+import { formatDateShort, formatDateTimeShort, formatTime, colombiaTodayYmd } from '../utils/formatDate';
+import { extractApiErrorMessage } from '../utils/apiError';
 import {
   Vault,
   BarChart3,
@@ -25,9 +27,9 @@ import {
   ArrowUpCircle,
   ArrowDownCircle,
   Building2,
-  Package,
-  Receipt,
   Banknote,
+  CreditCard,
+  Smartphone,
   Clock,
   Search,
   Download,
@@ -35,6 +37,7 @@ import {
   FileUp,
   X,
   Eye,
+  ArrowRight,
 } from 'lucide-react';
 
 /** Valores alineados con el backend (`BENEFICIARIO_TIPOS_IDENTIFICACION_TESORERIA`). */
@@ -48,7 +51,7 @@ const TIPOS_IDENTIFICACION_BENEFICIARIO_TESORERIA = [
 ] as const;
 
 export default function TesoreriaPage() {
-  const [vistaActual, setVistaActual] = useState<'dashboard' | 'registrar' | 'historial'>('dashboard');
+  const [vistaActual, setVistaActual] = useState<'dashboard' | 'recaudo' | 'registrar' | 'historial'>('dashboard');
 
   return (
     <Layout title="Tesorería - Caja Fuerte">
@@ -57,7 +60,9 @@ export default function TesoreriaPage() {
           <Vault className="w-7 h-7 text-slate-600" />
           Tesorería - Caja Fuerte
         </p>
-        <p className="module-hero-subtitle">Gestión centralizada del dinero del CDA</p>
+        <p className="module-hero-subtitle">
+          Centralización del dinero del CDA: efectivo, recaudo de ventas y lo que entra por fuera de Caja
+        </p>
       </section>
 
       {/* Navegación de vistas */}
@@ -72,6 +77,16 @@ export default function TesoreriaPage() {
         >
           <BarChart3 className="w-5 h-5" />
           Dashboard
+        </button>
+        <button
+          type="button"
+          onClick={() => setVistaActual('recaudo')}
+          className={`module-tab inline-flex items-center gap-2 ${
+            vistaActual === 'recaudo' ? 'module-tab-active' : ''
+          }`}
+        >
+          <Wallet className="w-5 h-5" />
+          Recaudo
         </button>
         <button
           type="button"
@@ -97,7 +112,8 @@ export default function TesoreriaPage() {
       </section>
 
       {/* Contenido según vista */}
-      {vistaActual === 'dashboard' && <Dashboard />}
+      {vistaActual === 'dashboard' && <Dashboard onVerRecaudo={() => setVistaActual('recaudo')} />}
+      {vistaActual === 'recaudo' && <Recaudo />}
       {vistaActual === 'registrar' && <RegistrarMovimiento />}
       {vistaActual === 'historial' && <Historial />}
     </Layout>
@@ -105,7 +121,7 @@ export default function TesoreriaPage() {
 }
 
 // ==================== DASHBOARD ====================
-function Dashboard() {
+function Dashboard({ onVerRecaudo }: { onVerRecaudo: () => void }) {
   const { user } = useAuth();
   const [consolidarTodas, setConsolidarTodas] = useState(false);
   const showConsolidar = user?.rol === 'gerente' || user?.rol === 'contador';
@@ -125,7 +141,7 @@ function Dashboard() {
     staleTime: 30000,
   });
 
-  const { data: desglose, isLoading: loadingDesglose } = useQuery({
+  const { data: desglose } = useQuery({
     queryKey: ['tesoreria-desglose', consolidarTodas],
     queryFn: () => tesoreriaApi.obtenerDesgloseSaldo(scopeParams),
     enabled: !!saldo,
@@ -150,6 +166,13 @@ function Dashboard() {
     staleTime: 30000,
   });
 
+  const { data: recaudoResumen } = useQuery({
+    queryKey: ['tesoreria-recaudo-resumen', 'dashboard', consolidarTodas],
+    queryFn: () => tesoreriaApi.obtenerResumenRecaudo(scopeParams),
+    refetchInterval: 30000,
+    staleTime: 10000,
+  });
+
   // Mostrar loading solo para queries principales
   if (loadingSaldo || loadingResumen) {
     return <LoadingSpinner message="Cargando panel de tesorería..." />;
@@ -157,6 +180,21 @@ function Dashboard() {
 
   const saldoActual = saldo?.saldo_actual || 0;
   const alertaSaldoBajo = resumen?.saldo_bajo_umbral || false;
+  const efectivoCajaFuerte = Number(
+    desglose?.desglose?.efectivo ?? desgloseEfectivo?.total_efectivo ?? 0,
+  );
+  const recaudoSaldo =
+    Number(recaudoResumen?.saldos?.cuenta_principal ?? 0) +
+    Number(recaudoResumen?.saldos?.nequi ?? 0) +
+    Number(recaudoResumen?.saldos?.daviplata ?? 0);
+  const ingresosNoVenta =
+    Number(desglose?.desglose?.transferencia ?? 0) +
+    Number(desglose?.desglose?.consignacion ?? 0) +
+    Number(desglose?.desglose?.cheque ?? 0);
+  const dineroCda = efectivoCajaFuerte + recaudoSaldo + ingresosNoVenta;
+  const recaudoHoy = Number(recaudoResumen?.total ?? 0);
+  const nombreCuenta =
+    (recaudoResumen?.cuenta_principal_nombre || '').trim() || 'Cuenta principal';
 
   return (
     <div className="space-y-6">
@@ -193,18 +231,109 @@ function Dashboard() {
         </div>
       )}
 
-      {/* Tarjeta principal: Saldo Actual */}
       <div className="section-card p-5 sm:p-6">
-        <h3 className="text-xl font-bold mb-2 flex items-center gap-2 text-slate-900">
-          <Wallet className="w-6 h-6 text-slate-600" />
-          Saldo Actual en Caja Fuerte
+        <h3 className="text-xl font-bold mb-1 flex items-center gap-2 text-slate-900">
+          <Vault className="w-6 h-6 text-slate-600" />
+          Dinero del CDA
         </h3>
-        <p className="text-3xl sm:text-5xl font-bold mb-4 text-slate-900 break-words">
-          ${formatCurrency(saldoActual)}
+        <p className="text-sm text-slate-500 mb-3">
+          Efectivo en caja fuerte + recaudo electrónico + cheque y movimientos antiguos que no son venta
         </p>
-        <p className="text-sm text-slate-600">
-          Actualizado: {new Date(saldo?.fecha_calculo || '').toLocaleString('es-CO')}
+        <p className="text-3xl sm:text-5xl font-bold text-slate-900 break-words">
+          ${formatCurrency(dineroCda)}
         </p>
+        <p className="text-xs text-slate-500 mt-2">
+          Actualizado: {saldo?.fecha_calculo ? formatDateTimeShort(saldo.fecha_calculo) : ''}
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="section-card p-5 sm:p-6">
+          <h3 className="text-lg font-bold mb-1 flex items-center gap-2 text-slate-900">
+            <Banknote className="w-5 h-5 text-green-600" />
+            Efectivo en caja fuerte
+          </h3>
+          <p className="text-3xl font-bold mb-2 text-slate-900 break-words">
+            ${formatCurrency(efectivoCajaFuerte)}
+          </p>
+          <p className="text-sm text-slate-600">
+            Lo físico en la bóveda. Lo alimenta el cierre de caja de la cajera (traslado a tesorería).
+          </p>
+        </div>
+
+        <div className="section-card p-5 sm:p-6">
+          <h3 className="text-lg font-bold mb-1 flex items-center gap-2 text-slate-900">
+            <Smartphone className="w-5 h-5 text-slate-600" />
+            Recaudo electrónico
+          </h3>
+          <p className="text-3xl font-bold mb-2 text-slate-900 break-words">
+            ${formatCurrency(recaudoSaldo)}
+          </p>
+          <p className="text-sm text-slate-600 mb-3">
+            Saldo en bancos y billeteras: ventas de Caja (también la parte electrónica de un mixto) y los movimientos de tesorería que salen o entran por esas fuentes.
+          </p>
+          <div className="grid grid-cols-3 gap-2 text-xs text-slate-600 mb-3">
+            <div className="rounded-lg bg-slate-50 p-2">
+              <p className="font-semibold text-slate-800 truncate">{nombreCuenta}</p>
+              <p className="text-sm font-bold text-slate-900">
+                ${formatCurrency(recaudoResumen?.saldos?.cuenta_principal || 0)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-2">
+              <p className="font-semibold text-slate-800">Nequi</p>
+              <p className="text-sm font-bold text-slate-900">
+                ${formatCurrency(recaudoResumen?.saldos?.nequi || 0)}
+              </p>
+            </div>
+            <div className="rounded-lg bg-slate-50 p-2">
+              <p className="font-semibold text-slate-800">Daviplata</p>
+              <p className="text-sm font-bold text-slate-900">
+                ${formatCurrency(recaudoResumen?.saldos?.daviplata || 0)}
+              </p>
+            </div>
+          </div>
+          <p className="text-xs text-slate-500 mb-3">
+            Hoy se cobró ${formatCurrency(recaudoHoy)} en ventas. El saldo de arriba ya descuenta pagos de tesorería (como el de Nequi).
+          </p>
+          <button
+            type="button"
+            onClick={onVerRecaudo}
+            className="btn-pos btn-secondary text-sm inline-flex items-center gap-1"
+          >
+            Ver detalle en Recaudo
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="section-card p-5 sm:p-6">
+          <h3 className="text-lg font-bold mb-1 flex items-center gap-2 text-slate-900">
+            <Building2 className="w-5 h-5 text-brand-600" />
+            Ingresos que no son venta
+          </h3>
+          <p className="text-3xl font-bold mb-2 text-slate-900 break-words">
+            ${formatCurrency(ingresosNoVenta)}
+          </p>
+          <p className="text-sm text-slate-600 mb-3">
+            Cheque y movimientos antiguos. Un préstamo o consignación nueva a Nequi, Daviplata o la cuenta del CDA se registra en Tesorería y mueve el saldo de Recaudo.
+          </p>
+          <div className="space-y-1 text-sm text-slate-700">
+            <div className="flex justify-between">
+              <span>Transferencia</span>
+              <span className="font-semibold">${formatCurrency(desglose?.desglose?.transferencia || 0)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Consignación</span>
+              <span className="font-semibold">${formatCurrency(desglose?.desglose?.consignacion || 0)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Cheque</span>
+              <span className="font-semibold">${formatCurrency(desglose?.desglose?.cheque || 0)}</span>
+            </div>
+          </div>
+          <p className="text-xs text-slate-500 mt-3">
+            Se registra en Tesorería → Registrar movimiento (no es un cobro de Caja).
+          </p>
+        </div>
       </div>
 
       {/* Grid de resumen */}
@@ -213,7 +342,7 @@ function Dashboard() {
         <div className="section-card p-5">
           <p className="text-sm text-emerald-700 mb-1 flex items-center gap-1">
             <TrendingUp className="w-4 h-4" />
-            Ingresos del Mes
+            Ingresos del mes (caja fuerte)
           </p>
           <p className="text-2xl sm:text-3xl font-bold text-emerald-900 break-words">
             ${formatCurrency(resumen?.total_ingresos ?? 0)}
@@ -224,7 +353,7 @@ function Dashboard() {
         <div className="section-card p-5">
           <p className="text-sm text-red-700 mb-1 flex items-center gap-1">
             <TrendingDown className="w-4 h-4" />
-            Egresos del Mes
+            Egresos del mes (caja fuerte)
           </p>
           <p className="text-2xl sm:text-3xl font-bold text-red-900 break-words">
             ${formatCurrency(resumen?.total_egresos ?? 0)}
@@ -235,7 +364,7 @@ function Dashboard() {
         <div className="section-card p-5">
           <p className="text-sm text-slate-600 mb-1 flex items-center gap-1">
             <FileText className="w-4 h-4" />
-            Movimientos
+            Movimientos de caja fuerte
           </p>
           <p className="text-3xl font-bold text-slate-900">
             {resumen?.cantidad_movimientos || 0}
@@ -243,71 +372,10 @@ function Dashboard() {
         </div>
       </div>
 
-      {/* Tarjetas de Desglose */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Tarjeta 1: Medios Electrónicos */}
-        <div className="section-card p-5 sm:p-6">
-          <h3 className="text-xl font-bold text-slate-900 mb-4 flex items-center gap-2">
-            <Building2 className="w-6 h-6 text-brand-600" />
-            Medios Electrónicos
-          </h3>
-          <div className="space-y-3">
-            {loadingDesglose ? (
-              <div className="text-center py-8">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-600 mx-auto"></div>
-                <p className="text-sm text-slate-500 mt-2">Cargando detalle...</p>
-              </div>
-            ) : desglose && (
-              <>
-                <div className="flex justify-between items-center p-3 bg-white rounded-lg">
-                  <span className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-                    <ArrowUpCircle className="w-4 h-4 text-brand-600" />
-                    Transferencia
-                  </span>
-                  <span className="text-xl font-bold text-brand-600">
-                    ${formatCurrency(desglose.desglose.transferencia || 0)}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center p-3 bg-white rounded-lg">
-                  <span className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-                    <Package className="w-4 h-4 text-orange-600" />
-                    Consignación
-                  </span>
-                  <span className="text-xl font-bold text-orange-600">
-                    ${formatCurrency(desglose.desglose.consignacion || 0)}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center p-3 bg-white rounded-lg">
-                  <span className="text-sm font-semibold text-slate-700 flex items-center gap-2">
-                    <Receipt className="w-4 h-4 text-purple-600" />
-                    Cheque
-                  </span>
-                  <span className="text-xl font-bold text-purple-600">
-                    ${formatCurrency(desglose.desglose.cheque || 0)}
-                  </span>
-                </div>
-                <div className="border-t border-slate-200 pt-3 mt-3">
-                  <div className="flex justify-between items-center">
-                    <span className="text-lg font-bold text-slate-900">Total Electrónico:</span>
-                    <span className="text-2xl font-bold text-brand-700">
-                      ${formatCurrency(
-                        (desglose.desglose.transferencia || 0) +
-                        (desglose.desglose.consignacion || 0) +
-                        (desglose.desglose.cheque || 0)
-                      )}
-                    </span>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Tarjeta 2: Efectivo con Desglose */}
-        <div className="section-card p-5 sm:p-6">
+      <div className="section-card p-5 sm:p-6">
           <h3 className="text-xl font-bold text-slate-900 mb-4 flex items-center gap-2">
             <Banknote className="w-6 h-6 text-green-600" />
-            Efectivo en Caja
+            Efectivo en caja fuerte
           </h3>
           <div className="mb-4 p-4 bg-secondary-100 border-2 border-secondary-400 rounded-lg">
             <p className="text-sm text-secondary-700 mb-1">Total en Efectivo (libros)</p>
@@ -421,7 +489,6 @@ function Dashboard() {
               </div>
             </div>
           )}
-        </div>
       </div>
 
       {/* Últimos movimientos */}
@@ -453,7 +520,7 @@ function Dashboard() {
                       )}
                     </span>
                     <span className="text-xs text-slate-500">
-                      {new Date(mov.fecha_movimiento).toLocaleDateString('es-CO')}
+                      {formatDateShort(mov.fecha_movimiento)}
                     </span>
                   </div>
                   <div className="text-sm font-medium text-slate-900">
@@ -489,6 +556,531 @@ function Dashboard() {
           </div>
         ) : (
           <p className="text-center text-slate-500 py-8">No hay movimientos recientes</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function etiquetaDestinoRecaudo(destino: string, nombreCuenta = 'Cuenta principal'): string {
+  if (destino === 'cuenta_principal') return nombreCuenta;
+  if (destino === 'nequi') return 'Nequi';
+  if (destino === 'daviplata') return 'Daviplata';
+  return destino;
+}
+
+function etiquetaOrigenRecaudo(origen: string): string {
+  if (origen === 'datafono_debito') return 'Datáfono débito';
+  if (origen === 'datafono_credito') return 'Datáfono crédito';
+  if (origen === 'transferencia') return 'Transferencia';
+  if (origen === 'barrido') return 'Barrido';
+  if (origen === 'comision_datafono') return 'Comisión datáfono';
+  if (origen === 'tesoreria') return 'Tesorería';
+  return origen;
+}
+
+// ==================== RECAUDO ====================
+function Recaudo() {
+  const { user, refreshTenantUser } = useAuth();
+  const queryClient = useQueryClient();
+  const [consolidarTodas, setConsolidarTodas] = useState(false);
+  const hoyLocal = colombiaTodayYmd();
+  const [fechaDesde, setFechaDesde] = useState(hoyLocal);
+  const [fechaHasta, setFechaHasta] = useState(hoyLocal);
+  const [barridoOrigen, setBarridoOrigen] = useState<'nequi' | 'daviplata' | null>(null);
+  const [barridoMonto, setBarridoMonto] = useState('');
+  const [barridoComprobante, setBarridoComprobante] = useState('');
+  const [netoExtracto, setNetoExtracto] = useState('');
+  const [mensaje, setMensaje] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [nombreEdit, setNombreEdit] = useState('');
+  const [editandoNombre, setEditandoNombre] = useState(false);
+  const showConsolidar = user?.rol === 'gerente' || user?.rol === 'contador';
+  const puedeEscribir = !consolidarTodas;
+  const rangoUnSoloDia = fechaDesde === fechaHasta;
+  const scopeParams = {
+    fecha_desde: fechaDesde,
+    fecha_hasta: fechaHasta,
+    ...(showConsolidar && consolidarTodas ? { consolidar_todas: true } : {}),
+  };
+
+  const invalidarRecaudo = () => {
+    queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-resumen'] });
+    queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-movimientos'] });
+  };
+
+  const { data: resumen, isLoading: loadingResumen } = useQuery({
+    queryKey: ['tesoreria-recaudo-resumen', fechaDesde, fechaHasta, consolidarTodas],
+    queryFn: () => tesoreriaApi.obtenerResumenRecaudo(scopeParams),
+    refetchInterval: 30000,
+    staleTime: 10000,
+  });
+
+  const { data: movimientos = [], isLoading: loadingMovs } = useQuery({
+    queryKey: ['tesoreria-recaudo-movimientos', fechaDesde, fechaHasta, consolidarTodas],
+    queryFn: () => tesoreriaApi.listarMovimientosRecaudo(scopeParams),
+    refetchInterval: 30000,
+    staleTime: 10000,
+  });
+
+  const saldoPrincipal = Number(resumen?.saldos?.cuenta_principal ?? 0);
+  const saldoNequi = Number(resumen?.saldos?.nequi ?? 0);
+  const saldoDaviplata = Number(resumen?.saldos?.daviplata ?? 0);
+  const datafonoHoy = Number(resumen?.cuenta_principal_desglose?.datafono ?? 0);
+  const xferHoy = Number(resumen?.cuenta_principal_desglose?.transferencia ?? 0);
+  const concil = resumen?.conciliacion_datafono;
+  const nombreCuenta = (resumen?.cuenta_principal_nombre || '').trim() || 'Cuenta principal';
+
+  useEffect(() => {
+    if (editandoNombre) return;
+    const actual = (resumen?.cuenta_principal_nombre || '').trim();
+    setNombreEdit(actual && actual.toLowerCase() !== 'cuenta principal' ? actual : '');
+  }, [resumen?.cuenta_principal_nombre, editandoNombre]);
+  const brutoDatafono = Number(concil?.bruto ?? 0);
+  const comisionDatafono = Number(concil?.comision ?? 0);
+  const netoCalculado = Number(netoExtracto || 0);
+  const comisionPreview = brutoDatafono - netoCalculado;
+
+  const barridoMutation = useMutation({
+    mutationFn: () =>
+      tesoreriaApi.barrerRecaudo({
+        origen_destino: barridoOrigen as 'nequi' | 'daviplata',
+        monto: Number(barridoMonto),
+        numero_comprobante: barridoComprobante.trim() || undefined,
+      }),
+    onSuccess: () => {
+      setMensaje({
+        type: 'success',
+        text: `Barrido registrado. La plata ya está en ${nombreCuenta} en el libro.`,
+      });
+      setBarridoOrigen(null);
+      setBarridoMonto('');
+      setBarridoComprobante('');
+      invalidarRecaudo();
+    },
+    onError: (error) => {
+      setMensaje({
+        type: 'error',
+        text: extractApiErrorMessage(error, 'No fue posible registrar el barrido.'),
+      });
+    },
+  });
+
+  const conciliarMutation = useMutation({
+    mutationFn: () =>
+      tesoreriaApi.conciliarDatafono({
+        fecha: fechaHasta,
+        neto_extracto: Number(netoExtracto),
+      }),
+    onSuccess: () => {
+      setMensaje({
+        type: 'success',
+        text: 'Conciliación registrada. El datáfono ya estaba en la cuenta principal; esto solo descuenta la comisión.',
+      });
+      setNetoExtracto('');
+      invalidarRecaudo();
+    },
+    onError: (error) => {
+      setMensaje({
+        type: 'error',
+        text: extractApiErrorMessage(error, 'No fue posible conciliar el datáfono.'),
+      });
+    },
+  });
+
+  const nombreMutation = useMutation({
+    mutationFn: (nombre: string) => tesoreriaApi.actualizarCuentaPrincipal(nombre),
+    onSuccess: async (data) => {
+      setEditandoNombre(false);
+      setMensaje({
+        type: 'success',
+        text: `Caja mostrará esta cuenta en transferencias: ${data.cuenta_principal_nombre}.`,
+      });
+      invalidarRecaudo();
+      try {
+        await refreshTenantUser();
+      } catch {
+        /* Caja recarga el nombre en el próximo /auth/me */
+      }
+    },
+    onError: (error) => {
+      setMensaje({
+        type: 'error',
+        text: extractApiErrorMessage(error, 'No fue posible guardar el nombre de la cuenta.'),
+      });
+    },
+  });
+
+  const anularMutation = useMutation({
+    mutationFn: (id: string) => tesoreriaApi.anularMovimientoRecaudo(id),
+    onSuccess: () => {
+      setMensaje({ type: 'success', text: 'Movimiento de recaudo anulado.' });
+      invalidarRecaudo();
+    },
+    onError: (error) => {
+      setMensaje({
+        type: 'error',
+        text: extractApiErrorMessage(error, 'No fue posible anular el movimiento.'),
+      });
+    },
+  });
+
+  const abrirBarrido = (origen: 'nequi' | 'daviplata') => {
+    const saldo = origen === 'nequi' ? saldoNequi : saldoDaviplata;
+    setBarridoOrigen(origen);
+    setBarridoMonto(String(Math.max(0, Math.round(saldo))));
+    setMensaje(null);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end gap-4">
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-1">Desde</label>
+          <input
+            type="date"
+            value={fechaDesde}
+            max={fechaHasta}
+            onChange={(e) => {
+              const v = e.target.value;
+              setFechaDesde(v);
+              if (fechaHasta && v > fechaHasta) setFechaHasta(v);
+            }}
+            className="input-pos"
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-semibold text-slate-700 mb-1">Hasta</label>
+          <input
+            type="date"
+            value={fechaHasta}
+            min={fechaDesde}
+            onChange={(e) => {
+              const v = e.target.value;
+              setFechaHasta(v);
+              if (fechaDesde && v < fechaDesde) setFechaDesde(v);
+            }}
+            className="input-pos"
+          />
+        </div>
+        {showConsolidar && (
+          <label className="inline-flex items-center gap-2 text-sm text-slate-700 pb-2">
+            <input
+              type="checkbox"
+              checked={consolidarTodas}
+              onChange={(e) => setConsolidarTodas(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            Ver recaudo consolidado (todas las sedes)
+          </label>
+        )}
+      </div>
+
+      {mensaje && (
+        <div
+          className={`rounded-lg border px-3 py-2 text-sm ${
+            mensaje.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-red-200 bg-red-50 text-red-900'
+          }`}
+        >
+          {mensaje.text}
+        </div>
+      )}
+
+      <div className="section-card p-5 sm:p-6">
+        <h3 className="text-xl font-bold mb-1 flex items-center gap-2 text-slate-900">
+          <Wallet className="w-6 h-6 text-slate-600" />
+          Recaudo cobrado en el período
+        </h3>
+        <p className="text-sm text-slate-500 mb-4">
+          Ventas electrónicas de Caja del {fechaDesde === fechaHasta ? fechaDesde : `${fechaDesde} al ${fechaHasta}`},
+          incluido el tramo electrónico de un pago mixto (débito/crédito a la cuenta; transferencia al destino que eligió el cajero).
+          Un pago de tesorería no baja este total: baja el saldo de esa fuente.
+        </p>
+        {loadingResumen ? (
+          <LoadingSpinner />
+        ) : (
+          <p className="text-3xl sm:text-5xl font-bold text-slate-900">
+            ${formatCurrency(resumen?.total || 0)}
+          </p>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="section-card p-5">
+          <p className="text-sm text-slate-600 mb-1 flex items-center gap-1">
+            <Building2 className="w-4 h-4" />
+            {nombreCuenta}
+          </p>
+          <p className="text-2xl font-bold text-slate-900">${formatCurrency(saldoPrincipal)}</p>
+          {puedeEscribir && (
+            <div className="mt-2">
+              {editandoNombre ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={nombreEdit}
+                    onChange={(e) => setNombreEdit(e.target.value)}
+                    className="input-pos text-sm"
+                    maxLength={80}
+                    placeholder="Ej. Davivienda, Bancolombia"
+                  />
+                  <button
+                    type="button"
+                    className="btn-pos btn-primary text-xs"
+                    disabled={nombreMutation.isLoading}
+                    onClick={() => nombreMutation.mutate(nombreEdit.trim())}
+                  >
+                    Guardar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-pos btn-secondary text-xs"
+                    onClick={() => setEditandoNombre(false)}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="text-xs text-slate-600 underline"
+                  onClick={() => setEditandoNombre(true)}
+                >
+                  Cambiar banco o nombre de la cuenta
+                </button>
+              )}
+            </div>
+          )}
+          <p className="text-xs text-slate-500 mt-2">
+            En el período: datáfono ${formatCurrency(datafonoHoy)} · transferencias ${formatCurrency(xferHoy)}
+          </p>
+          {brutoDatafono > 0 && (
+            <p className="text-xs text-slate-600 mt-1">
+              Datáfono {concil?.conciliado ? 'neto' : 'bruto'}: $
+              {formatCurrency(concil?.neto ?? brutoDatafono)}
+              {concil?.conciliado
+                ? ` (comisión $${formatCurrency(comisionDatafono)})`
+                : ' — pendiente conciliar'}
+            </p>
+          )}
+        </div>
+        <div className="section-card p-5">
+          <p className="text-sm text-slate-600 mb-1 flex items-center gap-1">
+            <Smartphone className="w-4 h-4" />
+            Nequi
+          </p>
+          <p className="text-2xl font-bold text-slate-900">${formatCurrency(saldoNequi)}</p>
+          <p className="text-xs text-slate-500 mt-2">
+            Cobrado en el período ${formatCurrency(resumen?.por_destino?.nequi || 0)}
+          </p>
+          {puedeEscribir && saldoNequi > 0 && (
+            <button
+              type="button"
+              className="mt-3 btn-pos btn-secondary text-sm inline-flex items-center gap-1"
+              onClick={() => abrirBarrido('nequi')}
+            >
+              Barrer a {nombreCuenta}
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+        <div className="section-card p-5">
+          <p className="text-sm text-slate-600 mb-1 flex items-center gap-1">
+            <Smartphone className="w-4 h-4" />
+            Daviplata
+          </p>
+          <p className="text-2xl font-bold text-slate-900">${formatCurrency(saldoDaviplata)}</p>
+          <p className="text-xs text-slate-500 mt-2">
+            Cobrado en el período ${formatCurrency(resumen?.por_destino?.daviplata || 0)}
+          </p>
+          {puedeEscribir && saldoDaviplata > 0 && (
+            <button
+              type="button"
+              className="mt-3 btn-pos btn-secondary text-sm inline-flex items-center gap-1"
+              onClick={() => abrirBarrido('daviplata')}
+            >
+              Barrer a {nombreCuenta}
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {barridoOrigen && puedeEscribir && (
+        <div className="section-card p-5 border-2 border-purple-200">
+          <h3 className="text-lg font-bold text-slate-900 mb-2">
+            Barrer {barridoOrigen === 'nequi' ? 'Nequi' : 'Daviplata'} a {nombreCuenta}
+          </h3>
+          <p className="text-sm text-slate-600 mb-4">
+            Esto no es un traslado de caja fuerte: alguien saca de la billetera y consigna a la cuenta bancaria del CDA.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Monto</label>
+              <input
+                type="number"
+                min="1"
+                value={barridoMonto}
+                onChange={(e) => setBarridoMonto(e.target.value)}
+                className="input-pos"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1">Comprobante (opcional)</label>
+              <input
+                type="text"
+                value={barridoComprobante}
+                onChange={(e) => setBarridoComprobante(e.target.value)}
+                className="input-pos"
+                maxLength={50}
+              />
+            </div>
+            <div className="flex items-end gap-2">
+              <button
+                type="button"
+                className="btn-pos btn-primary"
+                disabled={barridoMutation.isLoading || Number(barridoMonto) <= 0}
+                onClick={() => barridoMutation.mutate()}
+              >
+                {barridoMutation.isLoading ? 'Registrando...' : 'Confirmar barrido'}
+              </button>
+              <button
+                type="button"
+                className="btn-pos btn-secondary"
+                onClick={() => setBarridoOrigen(null)}
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {puedeEscribir && rangoUnSoloDia && brutoDatafono > 0 && (
+        <div className="section-card p-5">
+          <h3 className="text-lg font-bold text-slate-900 mb-1 flex items-center gap-2">
+            <CreditCard className="w-5 h-5" />
+            Conciliar datáfono del día
+          </h3>
+          <p className="text-sm text-slate-600 mb-4">
+            El débito y el crédito ya van a {nombreCuenta}. Aquí solo se descuenta la comisión del extracto.
+            Bruto Caja: ${formatCurrency(brutoDatafono)}.
+          </p>
+          {concil?.conciliado ? (
+            <p className="text-sm text-emerald-800">
+              Ya conciliado. Neto ${formatCurrency(concil.neto)} · comisión ${formatCurrency(comisionDatafono)}.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
+                  Neto del extracto
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={netoExtracto}
+                  onChange={(e) => setNetoExtracto(e.target.value)}
+                  className="input-pos"
+                  placeholder={String(Math.round(brutoDatafono))}
+                />
+              </div>
+              <p className="text-sm text-slate-600 pb-2">
+                Comisión a registrar:{' '}
+                <strong>
+                  ${formatCurrency(Number.isFinite(comisionPreview) ? Math.max(0, comisionPreview) : 0)}
+                </strong>
+              </p>
+              <button
+                type="button"
+                className="btn-pos btn-primary"
+                disabled={
+                  conciliarMutation.isLoading ||
+                  netoExtracto === '' ||
+                  Number(netoExtracto) < 0 ||
+                  Number(netoExtracto) >= brutoDatafono
+                }
+                onClick={() => conciliarMutation.mutate()}
+              >
+                {conciliarMutation.isLoading ? 'Registrando...' : 'Registrar comisión'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+        En un mixto, el efectivo va al arqueo; débito y crédito a la cuenta principal; la transferencia al destino marcado (Nequi, Daviplata o la cuenta). CrediSmart y Sistecrédito son cartera: no entran a recaudo ni a caja fuerte.
+      </p>
+
+      <div className="section-card p-5">
+        <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+          <CreditCard className="w-5 h-5" />
+          Movimientos
+        </h3>
+        {loadingMovs ? (
+          <LoadingSpinner />
+        ) : movimientos.length === 0 ? (
+          <p className="text-center text-slate-500 py-8">
+            No hay recaudo electrónico en este período. Arranca con los cobros nuevos (no hay backfill).
+          </p>
+        ) : (
+          <div className="table-shell">
+            <table className="table-enterprise w-full">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Placa</th>
+                  <th>Destino</th>
+                  <th>Origen</th>
+                  <th>Concepto</th>
+                  <th className="table-enterprise-col-monto">Monto</th>
+                  <th className="table-enterprise-col-actions">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {movimientos.map((mov) => {
+                  const esEgreso = (mov.tipo || 'ingreso') === 'egreso';
+                  const seAnulaDesdeRecaudo =
+                    !mov.caja_id &&
+                    (mov.origen === 'barrido' ||
+                      mov.origen === 'comision_datafono' ||
+                      mov.origen === 'tesoreria');
+                  return (
+                    <tr key={mov.id}>
+                      <td>
+                        {formatDateTimeShort(mov.fecha_movimiento)}
+                      </td>
+                      <td className="font-semibold">{mov.placa || '—'}</td>
+                      <td>{etiquetaDestinoRecaudo(mov.destino, nombreCuenta)}</td>
+                      <td>{etiquetaOrigenRecaudo(mov.origen)}</td>
+                      <td className="text-sm text-slate-700">{mov.concepto}</td>
+                      <td
+                        className={`table-enterprise-col-monto font-bold ${
+                          esEgreso ? 'text-red-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {esEgreso ? '−' : ''}${formatCurrency(Number(mov.monto) || 0)}
+                      </td>
+                      <td className="table-enterprise-col-actions">
+                        {puedeEscribir && seAnulaDesdeRecaudo && (
+                          <button
+                            type="button"
+                            className="text-sm text-red-700 hover:underline"
+                            disabled={anularMutation.isLoading}
+                            onClick={() => anularMutation.mutate(mov.id)}
+                          >
+                            Anular
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>
@@ -560,6 +1152,25 @@ function RegistrarMovimiento() {
     refetchInterval: 30000,
   });
 
+  const fuenteRecaudo =
+    formData.metodo_pago === 'nequi' ||
+    formData.metodo_pago === 'daviplata' ||
+    formData.metodo_pago === 'cuenta_principal';
+  const { data: recaudoResumenForm } = useQuery({
+    queryKey: ['tesoreria-recaudo-resumen', 'registrar'],
+    queryFn: () => tesoreriaApi.obtenerResumenRecaudo(),
+    enabled: fuenteRecaudo,
+    staleTime: 10000,
+  });
+  const saldoFuenteRecaudo =
+    formData.metodo_pago === 'nequi'
+      ? Number(recaudoResumenForm?.saldos?.nequi ?? 0)
+      : formData.metodo_pago === 'daviplata'
+        ? Number(recaudoResumenForm?.saldos?.daviplata ?? 0)
+        : formData.metodo_pago === 'cuenta_principal'
+          ? Number(recaudoResumenForm?.saldos?.cuenta_principal ?? 0)
+          : 0;
+
   // Hook de mutación (debe estar antes de cualquier return)
   const registrarMutation = useMutation({
     mutationFn: tesoreriaApi.crearMovimiento,
@@ -570,6 +1181,8 @@ function RegistrarMovimiento() {
       queryClient.invalidateQueries({ queryKey: ['tesoreria-movimientos-recientes'] });
       queryClient.invalidateQueries({ queryKey: ['tesoreria-desglose'] });
       queryClient.invalidateQueries({ queryKey: ['tesoreria-movimientos'] });
+      queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-resumen'] });
+      queryClient.invalidateQueries({ queryKey: ['tesoreria-recaudo-movimientos'] });
       
       // Refetch inmediato de las queries importantes
       queryClient.refetchQueries({ queryKey: ['tesoreria-saldo'] });
@@ -578,6 +1191,7 @@ function RegistrarMovimiento() {
       queryClient.refetchQueries({ queryKey: ['tesoreria-desglose'] });
       queryClient.refetchQueries({ queryKey: ['tesoreria-desglose-efectivo'] });
       queryClient.refetchQueries({ queryKey: ['tesoreria-inventario-disponible'] });
+      queryClient.refetchQueries({ queryKey: ['tesoreria-recaudo-resumen'] });
       
       // Si es egreso, descargar comprobante automáticamente
       if (tipoMovimiento === 'egreso' && movimientoCreado?.id) {
@@ -1199,10 +1813,10 @@ function RegistrarMovimiento() {
             />
           </div>
 
-          {/* Método de pago */}
+          {/* Fuente / medio */}
           <div className="mb-6">
             <label className="block text-lg font-bold text-slate-900 mb-3">
-              Método de Pago
+              Fuente / medio de pago
             </label>
             <select
               value={formData.metodo_pago}
@@ -1211,7 +1825,7 @@ function RegistrarMovimiento() {
               required
             >
               {!categorias?.metodos_pago || categorias.metodos_pago.length === 0 ? (
-                <option value="">Cargando métodos de pago...</option>
+                <option value="">Cargando fuentes...</option>
               ) : (
                 categorias.metodos_pago.map((metodo) => (
                   <option key={metodo.value} value={metodo.value}>
@@ -1220,6 +1834,17 @@ function RegistrarMovimiento() {
                 ))
               )}
             </select>
+            <p className="text-xs text-slate-500 mt-2">
+              Efectivo mueve la caja fuerte. Nequi, Daviplata y la cuenta del CDA mueven el saldo de Recaudo de esa fuente.
+            </p>
+            {fuenteRecaudo && (
+              <p className="text-sm text-slate-700 mt-2">
+                Saldo actual en esta fuente: ${formatCurrency(saldoFuenteRecaudo)}
+                {tipoMovimiento === 'egreso' && montoNumericoTesoreria > saldoFuenteRecaudo ? (
+                  <span className="text-red-700"> — no alcanza para este egreso.</span>
+                ) : null}
+              </p>
+            )}
           </div>
 
           {/* Número de comprobante */}
@@ -1539,7 +2164,7 @@ function Historial() {
 
       // Preparar datos para Excel
       const datosExcel = movimientos.map(mov => ({
-        'Fecha y hora': new Date(mov.fecha_movimiento).toLocaleString('es-CO'),
+        'Fecha y hora': formatDateTimeShort(mov.fecha_movimiento),
         'ID (soporte)': mov.id,
         'Tipo': mov.tipo === 'ingreso' ? 'Ingreso' : 'Egreso',
         'Categoría': mov.categoria_ingreso || mov.categoria_egreso || 'N/A',
@@ -1708,12 +2333,9 @@ function Historial() {
                     className={mov.anulado ? 'opacity-60 bg-slate-50/80' : undefined}
                   >
                     <td className="text-sm text-slate-600 whitespace-nowrap align-top">
-                      <div>{new Date(mov.fecha_movimiento).toLocaleDateString('es-CO')}</div>
+                      <div>{formatDateShort(mov.fecha_movimiento)}</div>
                       <div className="text-xs text-slate-400 font-normal">
-                        {new Date(mov.fecha_movimiento).toLocaleTimeString('es-CO', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatTime(mov.fecha_movimiento)}
                       </div>
                     </td>
                     <td className="align-middle">

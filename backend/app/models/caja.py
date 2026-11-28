@@ -130,6 +130,8 @@ class MovimientoCaja(Base):
 
     # Control especial para CrediSmart
     ingresa_efectivo = Column(Boolean, default=True, nullable=False)
+    # Solo transferencia: nequi | daviplata | cuenta_principal (recaudo, no caja fuerte)
+    canal_transferencia = Column(String(20), nullable=True)
     
     # Auditoría
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)

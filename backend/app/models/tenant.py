@@ -44,6 +44,8 @@ class Tenant(Base):
     exogena_enabled = Column(Boolean, nullable=False, default=False)
     motocarro_enabled = Column(Boolean, nullable=False, default=False)
     preventiva_sin_factus = Column(Boolean, nullable=False, default=False)
+    # Etiqueta de la cuenta bancaria principal (Bancolombia, Davivienda, etc.). Vacío = "Cuenta principal".
+    cuenta_principal_nombre = Column(String(80), nullable=True)
     sarlaft_mode = Column(String(20), nullable=False, default="manual")
     # Cuota módulo Documentos (MB). NULL = default global; 0 = ilimitado; >0 = tope de este CDA.
     documentos_quota_mb = Column(Integer, nullable=True)

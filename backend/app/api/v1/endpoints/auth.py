@@ -42,6 +42,7 @@ from app.schemas.usuario import (
     UsuarioResponse,
     SucursalBasica,
 )
+from app.services.recaudo import nombre_cuenta_principal
 from app.services.tenant_billing_state import (
     billing_gate_for_demo_tenant,
     soft_grace_ends_at,
@@ -343,6 +344,7 @@ def get_current_user_info(
         tenant_sarlaft_enabled=bool(getattr(tenant, "sarlaft_enabled", False)),
         tenant_motocarro_enabled=bool(getattr(tenant, "motocarro_enabled", False)),
         tenant_preventiva_sin_factus=bool(getattr(tenant, "preventiva_sin_factus", False)),
+        tenant_cuenta_principal_nombre=nombre_cuenta_principal(tenant),
     )
 
 

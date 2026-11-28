@@ -25,6 +25,7 @@ from app.core.sucursal_scope import (
 )
 from app.models.usuario import Usuario, RolEnum
 from app.models.caja import Caja, MovimientoCaja, TurnoEnum, EstadoCaja, TipoMovimiento, DesgloseEfectivoCierre
+from app.services.recaudo import anular_recaudo_de_movimientos
 from app.models.vehiculo import VehiculoProceso, EstadoVehiculo
 from app.models.tenant import Tenant
 from app.models.sucursal import Sucursal
@@ -803,6 +804,12 @@ def anular_movimiento_caja(
     mov.motivo_anulacion = motivo
     mov.anulado_por = current_user.id
     mov.fecha_anulacion = datetime.now(timezone.utc)
+    anular_recaudo_de_movimientos(
+        db,
+        [mov.id],
+        anulado_por=current_user.id,
+        motivo=motivo,
+    )
     db.commit()
     db.refresh(mov)
 

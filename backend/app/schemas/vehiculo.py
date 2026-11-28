@@ -215,6 +215,10 @@ class VehiculoCobro(BaseModel):
     registrado_indra: bool = False
     valor_preventiva: Optional[Decimal] = Field(None, ge=0, description="Valor manual para servicio PREVENTIVA")
     desglose_mixto: Optional[dict] = Field(None, description="Desglose de montos por método cuando metodo_pago='mixto'")
+    canal_transferencia: Optional[str] = Field(
+        None,
+        description="Obligatorio si metodo_pago es transferencia (o mixto con transferencia): nequi, daviplata o cuenta_principal",
+    )
 
 
 class CambiarMetodoPagoRequest(BaseModel):
@@ -224,6 +228,10 @@ class CambiarMetodoPagoRequest(BaseModel):
     desglose_mixto: Optional[dict] = Field(
         None,
         description="Obligatorio si nuevo_metodo='mixto'. No altera factura Factus ya emitida.",
+    )
+    canal_transferencia: Optional[str] = Field(
+        None,
+        description="Obligatorio si el nuevo método (o la porción mixta) es transferencia.",
     )
 
 
@@ -457,3 +465,7 @@ class VentaSOAT(BaseModel):
     cliente_nombre: str = Field(min_length=3)
     cliente_documento: str = Field(min_length=5, max_length=10)
     metodo_pago: str
+    canal_transferencia: Optional[str] = Field(
+        None,
+        description="Obligatorio si metodo_pago es transferencia: nequi, daviplata o cuenta_principal",
+    )

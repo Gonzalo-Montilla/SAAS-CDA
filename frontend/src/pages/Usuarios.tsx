@@ -8,6 +8,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import type { Usuario as TenantProfileUser } from '../types';
 import { isGerente, rolUsaListaSedes } from '../utils/roles';
+import { formatDateShort } from '../utils/formatDate';
 
 interface UsuarioListItem {
   id: string;
@@ -629,7 +630,7 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
                         </span>
                       </td>
                       <td className="px-4 py-3 text-slate-600">
-                        {new Date(usuario.created_at).toLocaleDateString('es-CO')}
+                        {formatDateShort(usuario.created_at)}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-center gap-2">

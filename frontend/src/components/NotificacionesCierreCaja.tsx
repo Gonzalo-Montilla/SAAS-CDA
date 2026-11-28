@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Bell, Check, X, Clock, User, TrendingUp, TrendingDown, AlertCircle } from 'lucide-react';
 import { formatCurrency } from '../utils/formatNumber';
+import { formatDateTimeShort } from '../utils/formatDate';
 import apiClient from '../api/client';
 
 interface Notificacion {
@@ -92,7 +93,7 @@ export default function NotificacionesCierreCaja() {
                     </span>
                     <div className="flex items-center gap-1 text-sm text-gray-600">
                       <Clock className="w-4 h-4" />
-                      {new Date(notif.fecha_cierre).toLocaleString('es-CO')}
+                      {formatDateTimeShort(notif.fecha_cierre)}
                     </div>
                   </div>
 

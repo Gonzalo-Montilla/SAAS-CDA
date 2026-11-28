@@ -21,6 +21,7 @@ import {
   Bike
 } from 'lucide-react';
 import { formatCurrency, formatCOP } from '../utils/formatNumber';
+import { formatDateShort } from '../utils/formatDate';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { isGerente } from '../utils/roles';
@@ -310,9 +311,9 @@ function TarifasRTM({
                       {formatCOP(tarifa.valor_total)}
                     </td>
                     <td className="pl-3 text-center text-sm text-slate-600">
-                      {new Date(tarifa.vigencia_inicio).toLocaleDateString('es-CO')}
+                      {formatDateShort(tarifa.vigencia_inicio)}
                       <br />
-                      {new Date(tarifa.vigencia_fin).toLocaleDateString('es-CO')}
+                      {formatDateShort(tarifa.vigencia_fin)}
                     </td>
                     <td className="pl-3 text-center">
                       <span
@@ -1074,8 +1075,8 @@ function ComisionesSOAT({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {comisiones.map((comision) => {
             // Corregir el formato de fecha para que muestre el año correcto
-            const fechaInicio = new Date(comision.vigencia_inicio + 'T00:00:00');
-            const fechaFin = comision.vigencia_fin ? new Date(comision.vigencia_fin + 'T00:00:00') : null;
+            const fechaInicioLabel = formatDateShort(comision.vigencia_inicio);
+            const fechaFinLabel = comision.vigencia_fin ? formatDateShort(comision.vigencia_fin) : null;
             const IconoVehiculo = comision.tipo_vehiculo === 'moto' ? Bike : Car;
             
             return (
@@ -1089,8 +1090,8 @@ function ComisionesSOAT({
                       {comision.tipo_vehiculo}
                     </h4>
                     <p className="text-sm text-slate-600 mb-3">
-                      Vigencia: {fechaInicio.toLocaleDateString('es-CO')}
-                      {fechaFin && ` - ${fechaFin.toLocaleDateString('es-CO')}`}
+                      Vigencia: {fechaInicioLabel}
+                      {fechaFinLabel && ` - ${fechaFinLabel}`}
                     </p>
                     
                     <div className="mb-4">

@@ -14,6 +14,7 @@ import {
   type NominaParametroLegal,
   type NominaPeriodo,
 } from '../api/nomina';
+import { formatDateTimeShort } from '../utils/formatDate';
 
 function money(v: number): string {
   return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(v);
@@ -21,9 +22,8 @@ function money(v: number): string {
 
 function dateTime(v?: string | null): string {
   if (!v) return '—';
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString('es-CO');
+  const formatted = formatDateTimeShort(v);
+  return formatted || '—';
 }
 
 function periodoLabel(p: NominaPeriodo): string {

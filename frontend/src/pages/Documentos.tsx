@@ -36,6 +36,7 @@ import {
   type TenantDocumento,
 } from '../api/documentos';
 import type { Usuario } from '../types';
+import { formatDateTimeShort } from '../utils/formatDate';
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -1394,7 +1395,7 @@ export default function Documentos() {
                       </td>
                       <td className="px-4 py-3 text-slate-600">{formatBytes(row.tamano_bytes)}</td>
                       <td className="px-4 py-3 text-slate-600">
-                        {new Date(row.created_at).toLocaleString('es-CO')}
+                        {formatDateTimeShort(row.created_at)}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap items-center gap-0.5">
@@ -1546,7 +1547,7 @@ export default function Documentos() {
                       <p>Tipo MIME: {row.mime_type}</p>
                       <p>Sede: {sedeLabel(row)}</p>
                       <p>Tamaño: {formatBytes(row.tamano_bytes)}</p>
-                      <p>Creado: {new Date(row.created_at).toLocaleString('es-CO')}</p>
+                      <p>Creado: {formatDateTimeShort(row.created_at)}</p>
                     </div>
                     <div className="mt-3 flex flex-wrap items-center gap-1">
                       <button
@@ -1757,7 +1758,7 @@ export default function Documentos() {
                     {auditoriaItems.map((ev) => (
                       <tr key={ev.id} className="hover:bg-slate-50/80">
                         <td className="px-4 py-2 text-slate-700 whitespace-nowrap">
-                          {new Date(ev.created_at).toLocaleString('es-CO')}
+                          {formatDateTimeShort(ev.created_at)}
                         </td>
                         <td className="px-4 py-2">
                           <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-800">
@@ -1893,7 +1894,7 @@ export default function Documentos() {
                           <td className="px-3 py-2 text-slate-700">{v.nombre_archivo_original}</td>
                           <td className="px-3 py-2 text-slate-600">{formatBytes(v.tamano_bytes)}</td>
                           <td className="px-3 py-2 text-slate-600">
-                            {new Date(v.created_at).toLocaleString('es-CO')}
+                            {formatDateTimeShort(v.created_at)}
                           </td>
                           <td className="px-3 py-2">
                             {v.es_version_actual ? (
@@ -1967,7 +1968,7 @@ export default function Documentos() {
             </div>
             <div className="p-5 overflow-y-auto space-y-3">
               <p className="text-xs text-slate-500">
-                {new Date(observacionVersion.created_at).toLocaleString('es-CO')}
+                {formatDateTimeShort(observacionVersion.created_at)}
                 {observacionVersion.created_by_nombre
                   ? ` · ${observacionVersion.created_by_nombre}`
                   : ''}
@@ -2016,7 +2017,7 @@ export default function Documentos() {
             </div>
             <div className="p-5 overflow-y-auto space-y-3">
               <p className="text-xs text-slate-500">
-                {new Date(auditoriaDetalle.created_at).toLocaleString('es-CO')}
+                {formatDateTimeShort(auditoriaDetalle.created_at)}
                 {auditoriaDetalle.usuario_nombre?.trim()
                   ? ` · ${auditoriaDetalle.usuario_nombre}`
                   : ''}

@@ -83,6 +83,8 @@ export interface Usuario {
   tenant_motocarro_enabled?: boolean;
   /** Solo lectura: CDASoft cobra preventiva sin Factus/DIAN. El CDA no lo configura. */
   tenant_preventiva_sin_factus?: boolean;
+  /** Banco o nombre de la cuenta principal del CDA (transferencias y recaudo). */
+  tenant_cuenta_principal_nombre?: string | null;
 }
 
 export interface SaaSUser {
@@ -1072,6 +1074,7 @@ export interface VehiculoCobro {
   registrado_indra: boolean;
   valor_preventiva?: number;
   desglose_mixto?: Record<string, number>;
+  canal_transferencia?: string;
 }
 
 // Cajas

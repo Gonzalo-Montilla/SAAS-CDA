@@ -8,6 +8,7 @@ export interface VentaSOAT {
   cliente_nombre: string;
   cliente_documento: string;
   metodo_pago: string;
+  canal_transferencia?: string;
 }
 
 export interface TarifaCalculada {
@@ -293,7 +294,8 @@ export const vehiculosApi = {
     vehiculoId: string,
     nuevoMetodo: string,
     motivo: string,
-    desgloseMixto?: Record<string, number>
+    desgloseMixto?: Record<string, number>,
+    canalTransferencia?: string
   ): Promise<{
     success: boolean;
     message: string;
@@ -304,6 +306,7 @@ export const vehiculosApi = {
       nuevo_metodo: nuevoMetodo,
       motivo,
       desglose_mixto: nuevoMetodo === 'mixto' ? desgloseMixto : undefined,
+      canal_transferencia: canalTransferencia || undefined,
     });
     return response.data;
   },

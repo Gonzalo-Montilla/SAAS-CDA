@@ -41,6 +41,7 @@ import { cajasApi } from '../api/cajas';
 import { tesoreriaApi } from '../api/tesoreria';
 import { downloadXlsx } from '../utils/downloadXlsx';
 import { formatCOP } from '../utils/formatNumber';
+import { formatDateShort, formatDateTimeShort, formatTime } from '../utils/formatDate';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import type { Usuario } from '../types';
@@ -896,7 +897,7 @@ export default function Contador() {
     const labelExport = (e?: { status?: string; created_at?: string }) => {
       if (!e) return 'Sin exportación';
       const st = (e.status || '').toLowerCase();
-      const when = e.created_at ? new Date(e.created_at).toLocaleDateString('es-CO') : '';
+      const when = e.created_at ? formatDateShort(e.created_at) : '';
       if (st === 'success') return `OK${when ? ` (${when})` : ''}`;
       if (st === 'error') return `Error${when ? ` (${when})` : ''}`;
       return `${st || '—'}${when ? ` (${when})` : ''}`;
@@ -1143,7 +1144,7 @@ export default function Contador() {
           r.proveedor_email || '',
           r.sucursal_nombre || '',
           r.movimientos_egreso,
-          r.fecha_ultimo_egreso ? new Date(r.fecha_ultimo_egreso).toLocaleDateString('es-CO') : '',
+          r.fecha_ultimo_egreso ? formatDateShort(r.fecha_ultimo_egreso) : '',
           (r.referencias_comprobante || []).join('; '),
           Number(r.valor_egresado_total || 0),
         ]),
@@ -1279,8 +1280,8 @@ export default function Contador() {
           r.tramites_vendidos,
           Number(r.ticket_promedio || 0),
           Number(r.total_vendido || 0),
-          r.primera_venta_at ? new Date(r.primera_venta_at).toLocaleDateString('es-CO') : '',
-          r.ultima_venta_at ? new Date(r.ultima_venta_at).toLocaleDateString('es-CO') : '',
+          r.primera_venta_at ? formatDateShort(r.primera_venta_at) : '',
+          r.ultima_venta_at ? formatDateShort(r.ultima_venta_at) : '',
           Object.entries(r.metodos_pago || {})
             .map(([k, v]) => `${k}:${Number(v || 0)}`)
             .join('; '),
@@ -1323,8 +1324,8 @@ export default function Contador() {
           r.tramites_vendidos,
           Number(r.ticket_promedio || 0),
           Number(r.total_vendido || 0),
-          r.primera_venta_at ? new Date(r.primera_venta_at).toLocaleDateString('es-CO') : '',
-          r.ultima_venta_at ? new Date(r.ultima_venta_at).toLocaleDateString('es-CO') : '',
+          r.primera_venta_at ? formatDateShort(r.primera_venta_at) : '',
+          r.ultima_venta_at ? formatDateShort(r.ultima_venta_at) : '',
           Object.entries(r.metodos_pago || {})
             .map(([k, v]) => `${k}:${Number(v || 0)}`)
             .join('; '),
@@ -1432,7 +1433,7 @@ export default function Contador() {
       ],
       [
         ...gastosRows.map((r) => [
-          r.fecha ? new Date(r.fecha).toLocaleString('es-CO') : '',
+          r.fecha ? formatDateTimeShort(r.fecha) : '',
           r.origen,
           r.clasificacion,
           r.tipo,
@@ -2204,7 +2205,7 @@ export default function Contador() {
                           <tr key={t.vehiculo_id}>
                             <td className="whitespace-nowrap">
                               {t.fecha_registro
-                                ? new Date(t.fecha_registro).toLocaleDateString('es-CO')
+                                ? formatDateShort(t.fecha_registro)
                                 : '—'}
                             </td>
                             <td>{t.placa || '—'}</td>
@@ -2340,7 +2341,7 @@ export default function Contador() {
                       <td>{r.sucursal_nombre || '—'}</td>
                       <td>{r.movimientos_egreso}</td>
                       <td className="whitespace-nowrap">
-                        {r.fecha_ultimo_egreso ? new Date(r.fecha_ultimo_egreso).toLocaleDateString('es-CO') : '—'}
+                        {r.fecha_ultimo_egreso ? formatDateShort(r.fecha_ultimo_egreso) : '—'}
                       </td>
                       <td className="text-slate-600">
                         {(r.referencias_comprobante || []).join(', ') || '—'}
@@ -2792,12 +2793,9 @@ export default function Contador() {
                       <td className="text-slate-600 whitespace-nowrap align-top">
                         {r.fecha ? (
                           <>
-                            <div>{new Date(r.fecha).toLocaleDateString('es-CO')}</div>
+                            <div>{formatDateShort(r.fecha)}</div>
                             <div className="text-xs text-slate-400 font-normal">
-                              {new Date(r.fecha).toLocaleTimeString('es-CO', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
+                              {formatTime(r.fecha)}
                             </div>
                           </>
                         ) : (
@@ -2861,12 +2859,7 @@ export default function Contador() {
               const [origen, id] = gastoDetalleId.split(':');
               const g = gastosRows.find((x) => x.id === id && x.origen === origen);
               if (!g) return null;
-              const fechaTxt = g.fecha
-                ? `${new Date(g.fecha).toLocaleDateString('es-CO')} ${new Date(g.fecha).toLocaleTimeString(
-                    'es-CO',
-                    { hour: '2-digit', minute: '2-digit' },
-                  )}`
-                : '—';
+              const fechaTxt = g.fecha ? formatDateTimeShort(g.fecha) : '—';
               return (
                 <div
                   className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
@@ -3144,9 +3137,9 @@ export default function Contador() {
                         {formatCOP(Number(r.total_vendido || 0))}
                       </td>
                       <td className="text-slate-600 whitespace-nowrap">
-                        {(r.primera_venta_at ? new Date(r.primera_venta_at).toLocaleDateString('es-CO') : '—') +
+                        {(r.primera_venta_at ? formatDateShort(r.primera_venta_at) : '—') +
                           ' / ' +
-                          (r.ultima_venta_at ? new Date(r.ultima_venta_at).toLocaleDateString('es-CO') : '—')}
+                          (r.ultima_venta_at ? formatDateShort(r.ultima_venta_at) : '—')}
                       </td>
                       <td className="text-slate-600">
                         {Object.entries(r.metodos_pago || {})
@@ -3274,9 +3267,9 @@ export default function Contador() {
                         {formatCOP(Number(r.total_vendido || 0))}
                       </td>
                       <td className="text-slate-600 whitespace-nowrap">
-                        {(r.primera_venta_at ? new Date(r.primera_venta_at).toLocaleDateString('es-CO') : '—') +
+                        {(r.primera_venta_at ? formatDateShort(r.primera_venta_at) : '—') +
                           ' / ' +
-                          (r.ultima_venta_at ? new Date(r.ultima_venta_at).toLocaleDateString('es-CO') : '—')}
+                          (r.ultima_venta_at ? formatDateShort(r.ultima_venta_at) : '—')}
                       </td>
                       <td className="text-slate-600">
                         {Object.entries(r.metodos_pago || {})
@@ -4632,12 +4625,9 @@ export default function Contador() {
                         <Fragment key={e.id}>
                       <tr>
                         <td className="text-slate-600 whitespace-nowrap align-top">
-                          <div>{new Date(e.created_at).toLocaleDateString('es-CO')}</div>
+                          <div>{formatDateShort(e.created_at)}</div>
                           <div className="text-xs text-slate-400 font-normal">
-                            {new Date(e.created_at).toLocaleTimeString('es-CO', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
+                            {formatTime(e.created_at)}
                           </div>
                         </td>
                         <td>{e.formato}</td>

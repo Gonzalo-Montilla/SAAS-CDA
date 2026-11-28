@@ -63,6 +63,12 @@ from app.integrations.factus_emit import (
 )
 from app.models.tarifa import Tarifa, ComisionSOAT
 from app.models.caja import Caja, MovimientoCaja, TipoMovimiento, EstadoCaja
+from app.services.recaudo import (
+    anular_recaudo_de_movimientos,
+    asentar_recaudo_de_movimientos,
+    canal_para_metodo,
+    exigir_canal_transferencia,
+)
 from app.models.sucursal import Sucursal
 from app.models.sarlaft_profile import SarlaftProfile
 from app.models.sarlaft_case import SarlaftCase
@@ -3623,6 +3629,13 @@ def cobrar_vehiculo(
             else _normalize_payment_method(cobro_data.metodo_pago)
         )
     )
+    canal_transferencia = None
+    if not es_cobro_exento:
+        canal_transferencia = exigir_canal_transferencia(
+            metodo_pago,
+            cobro_data.canal_transferencia,
+            cobro_data.desglose_mixto,
+        )
     
     # Verificar que cajero tenga caja abierta
     caja_abierta = db.query(Caja).filter(
@@ -3839,6 +3852,7 @@ def cobrar_vehiculo(
         # Tarjetas, transferencias y créditos NO ingresan a caja física
         
         # Si es PAGO MIXTO, crear múltiples movimientos
+        movimientos_caja_creados: list[MovimientoCaja] = []
         if es_cobro_exento:
             # Reintento validado por caja: no genera ingreso ni movimiento contable.
             pass
@@ -3849,6 +3863,7 @@ def cobrar_vehiculo(
             # Distribuir proporcionalmente entre RTM y SOAT
             for metodo, monto_total_decimal in desglose_mixto.items():
                 ingresa_efectivo = (metodo == "efectivo")
+                canal_mov = canal_para_metodo(metodo, canal_transferencia)
                 
                 # Calcular porcentaje que representa este método del total
                 porcentaje = monto_total_decimal / vehiculo.total_cobrado
@@ -3865,11 +3880,13 @@ def cobrar_vehiculo(
                     tipo=TipoMovimiento.RTM,
                     monto=monto_rtm,
                     metodo_pago=metodo,
+                    canal_transferencia=canal_mov,
                     concepto=f"RTM {vehiculo.placa} ({metodo.replace('_', ' ').title()}) - {vehiculo.cliente_nombre}",
                     ingresa_efectivo=ingresa_efectivo,
                     created_by=current_user.id
                 )
                 db.add(mov_rtm)
+                movimientos_caja_creados.append(mov_rtm)
                 
                 # Movimiento SOAT parcial (si aplica)
                 if monto_soat > 0:
@@ -3880,15 +3897,18 @@ def cobrar_vehiculo(
                         tipo=TipoMovimiento.COMISION_SOAT,
                         monto=monto_soat,
                         metodo_pago=metodo,
+                        canal_transferencia=canal_mov,
                         concepto=f"Comisión SOAT {vehiculo.placa} ({metodo.replace('_', ' ').title()})",
                         ingresa_efectivo=ingresa_efectivo,
                         created_by=current_user.id
                     )
                     db.add(mov_soat)
+                    movimientos_caja_creados.append(mov_soat)
         
         # Si NO es mixto, crear movimientos normales
         else:
             ingresa_efectivo_fisico = (metodo_pago == "efectivo")
+            canal_mov = canal_para_metodo(metodo_pago, canal_transferencia)
             
             # 1. RTM
             mov_rtm = MovimientoCaja(
@@ -3898,11 +3918,13 @@ def cobrar_vehiculo(
                 tipo=TipoMovimiento.RTM,
                 monto=vehiculo.valor_rtm,
                 metodo_pago=metodo_pago,
+                canal_transferencia=canal_mov,
                 concepto=f"RTM {vehiculo.placa} - {vehiculo.cliente_nombre}",
                 ingresa_efectivo=ingresa_efectivo_fisico,
                 created_by=current_user.id
             )
             db.add(mov_rtm)
+            movimientos_caja_creados.append(mov_rtm)
             
             # 2. Comisión SOAT (si aplica)
             if vehiculo.comision_soat > 0:
@@ -3913,11 +3935,23 @@ def cobrar_vehiculo(
                     tipo=TipoMovimiento.COMISION_SOAT,
                     monto=vehiculo.comision_soat,
                     metodo_pago=metodo_pago,
+                    canal_transferencia=canal_mov,
                     concepto=f"Comisión SOAT {vehiculo.placa}",
                     ingresa_efectivo=ingresa_efectivo_fisico,
                     created_by=current_user.id
                 )
                 db.add(mov_soat)
+                movimientos_caja_creados.append(mov_soat)
+
+        if movimientos_caja_creados:
+            db.flush()
+            asentar_recaudo_de_movimientos(
+                db,
+                movimientos_caja_creados,
+                sucursal_id=caja_abierta.sucursal_id,
+                created_by=current_user.id,
+                canal_transferencia=canal_transferencia,
+            )
         
         db.commit()
         db.refresh(vehiculo)
@@ -4561,6 +4595,12 @@ def venta_solo_soat(
             detail="No tienes una caja abierta. Debes abrir caja antes de registrar ventas."
         )
 
+    metodo_pago_soat = _normalize_payment_method(venta_data.metodo_pago)
+    canal_transferencia_soat = exigir_canal_transferencia(
+        metodo_pago_soat,
+        venta_data.canal_transferencia,
+    )
+
     placa_upper = (venta_data.placa or "").strip().upper()
     
     # Obtener comisión SOAT desde la base de datos
@@ -4598,7 +4638,7 @@ def venta_solo_soat(
             tiene_soat=True,
             comision_soat=comision_soat,
             total_cobrado=comision_soat,  # Solo se cobra la comisión
-            metodo_pago=MetodoPago(venta_data.metodo_pago),
+            metodo_pago=MetodoPago(metodo_pago_soat),
             numero_factura_dian=None,  # Venta de SOAT no requiere factura DIAN
             registrado_runt=False,
             registrado_sicov=False,
@@ -4615,7 +4655,7 @@ def venta_solo_soat(
         db.flush()  # Para obtener el ID del vehículo
         
         # Crear movimiento en caja
-        ingresa_efectivo_fisico = (venta_data.metodo_pago == "efectivo")
+        ingresa_efectivo_fisico = (metodo_pago_soat == "efectivo")
         
         mov_soat = MovimientoCaja(
             tenant_id=current_user.tenant_id,
@@ -4623,12 +4663,21 @@ def venta_solo_soat(
             vehiculo_id=vehiculo_soat.id,
             tipo=TipoMovimiento.COMISION_SOAT,
             monto=comision_soat,
-            metodo_pago=venta_data.metodo_pago,
+            metodo_pago=metodo_pago_soat,
+            canal_transferencia=canal_para_metodo(metodo_pago_soat, canal_transferencia_soat),
             concepto=f"Venta SOAT {placa_upper} - Comisión",
             ingresa_efectivo=ingresa_efectivo_fisico,
             created_by=current_user.id
         )
         db.add(mov_soat)
+        db.flush()
+        asentar_recaudo_de_movimientos(
+            db,
+            [mov_soat],
+            sucursal_id=caja_abierta.sucursal_id,
+            created_by=current_user.id,
+            canal_transferencia=canal_transferencia_soat,
+        )
         
         db.commit()
         db.refresh(vehiculo_soat)
@@ -4802,39 +4851,42 @@ def _recrear_movimientos_metodo_simple(
     vehiculo: VehiculoProceso,
     nuevo_metodo: str,
     concepto_nota: str,
-) -> int:
+    canal_transferencia: str | None = None,
+) -> list[MovimientoCaja]:
     ingresa_efectivo = nuevo_metodo == "efectivo"
-    db.add(
-        MovimientoCaja(
+    canal_mov = canal_para_metodo(nuevo_metodo, canal_transferencia)
+    creados: list[MovimientoCaja] = []
+    mov_rtm = MovimientoCaja(
+        tenant_id=current_user.tenant_id,
+        caja_id=caja_id,
+        vehiculo_id=vehiculo.id,
+        tipo=TipoMovimiento.RTM,
+        monto=vehiculo.valor_rtm,
+        metodo_pago=nuevo_metodo,
+        canal_transferencia=canal_mov,
+        concepto=(
+            f"RTM {vehiculo.placa} ({concepto_nota}) - {vehiculo.cliente_nombre}"
+        ),
+        ingresa_efectivo=ingresa_efectivo,
+        created_by=current_user.id,
+    )
+    db.add(mov_rtm)
+    creados.append(mov_rtm)
+    if vehiculo.comision_soat and Decimal(str(vehiculo.comision_soat)) > 0:
+        mov_soat = MovimientoCaja(
             tenant_id=current_user.tenant_id,
             caja_id=caja_id,
             vehiculo_id=vehiculo.id,
-            tipo=TipoMovimiento.RTM,
-            monto=vehiculo.valor_rtm,
+            tipo=TipoMovimiento.COMISION_SOAT,
+            monto=vehiculo.comision_soat,
             metodo_pago=nuevo_metodo,
-            concepto=(
-                f"RTM {vehiculo.placa} ({concepto_nota}) - {vehiculo.cliente_nombre}"
-            ),
+            canal_transferencia=canal_mov,
+            concepto=f"Comisión SOAT {vehiculo.placa} ({concepto_nota})",
             ingresa_efectivo=ingresa_efectivo,
             created_by=current_user.id,
         )
-    )
-    creados = 1
-    if vehiculo.comision_soat and Decimal(str(vehiculo.comision_soat)) > 0:
-        db.add(
-            MovimientoCaja(
-                tenant_id=current_user.tenant_id,
-                caja_id=caja_id,
-                vehiculo_id=vehiculo.id,
-                tipo=TipoMovimiento.COMISION_SOAT,
-                monto=vehiculo.comision_soat,
-                metodo_pago=nuevo_metodo,
-                concepto=f"Comisión SOAT {vehiculo.placa} ({concepto_nota})",
-                ingresa_efectivo=ingresa_efectivo,
-                created_by=current_user.id,
-            )
-        )
-        creados += 1
+        db.add(mov_soat)
+        creados.append(mov_soat)
     return creados
 
 
@@ -4845,7 +4897,8 @@ def _recrear_movimientos_metodo_mixto(
     caja_id,
     vehiculo: VehiculoProceso,
     desglose: Dict[str, Decimal],
-) -> int:
+    canal_transferencia: str | None = None,
+) -> list[MovimientoCaja]:
     """Misma lógica proporcional que el cobro inicial mixto (solo arqueo/caja; no toca Factus)."""
     total = Decimal(str(vehiculo.total_cobrado or 0))
     if total <= 0:
@@ -4853,9 +4906,10 @@ def _recrear_movimientos_metodo_mixto(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No se puede aplicar pago mixto a un cobro con total 0",
         )
-    creados = 0
+    creados: list[MovimientoCaja] = []
     for metodo, monto_total_decimal in desglose.items():
         ingresa_efectivo = metodo == "efectivo"
+        canal_mov = canal_para_metodo(metodo, canal_transferencia)
         porcentaje = monto_total_decimal / total
         monto_rtm = vehiculo.valor_rtm * porcentaje
         monto_soat = (
@@ -4863,39 +4917,39 @@ def _recrear_movimientos_metodo_mixto(
             if vehiculo.comision_soat and Decimal(str(vehiculo.comision_soat)) > 0
             else Decimal(0)
         )
-        db.add(
-            MovimientoCaja(
+        mov_rtm = MovimientoCaja(
+            tenant_id=current_user.tenant_id,
+            caja_id=caja_id,
+            vehiculo_id=vehiculo.id,
+            tipo=TipoMovimiento.RTM,
+            monto=monto_rtm,
+            metodo_pago=metodo,
+            canal_transferencia=canal_mov,
+            concepto=(
+                f"RTM {vehiculo.placa} ({metodo.replace('_', ' ').title()}) - {vehiculo.cliente_nombre}"
+            ),
+            ingresa_efectivo=ingresa_efectivo,
+            created_by=current_user.id,
+        )
+        db.add(mov_rtm)
+        creados.append(mov_rtm)
+        if monto_soat > 0:
+            mov_soat = MovimientoCaja(
                 tenant_id=current_user.tenant_id,
                 caja_id=caja_id,
                 vehiculo_id=vehiculo.id,
-                tipo=TipoMovimiento.RTM,
-                monto=monto_rtm,
+                tipo=TipoMovimiento.COMISION_SOAT,
+                monto=monto_soat,
                 metodo_pago=metodo,
+                canal_transferencia=canal_mov,
                 concepto=(
-                    f"RTM {vehiculo.placa} ({metodo.replace('_', ' ').title()}) - {vehiculo.cliente_nombre}"
+                    f"Comisión SOAT {vehiculo.placa} ({metodo.replace('_', ' ').title()})"
                 ),
                 ingresa_efectivo=ingresa_efectivo,
                 created_by=current_user.id,
             )
-        )
-        creados += 1
-        if monto_soat > 0:
-            db.add(
-                MovimientoCaja(
-                    tenant_id=current_user.tenant_id,
-                    caja_id=caja_id,
-                    vehiculo_id=vehiculo.id,
-                    tipo=TipoMovimiento.COMISION_SOAT,
-                    monto=monto_soat,
-                    metodo_pago=metodo,
-                    concepto=(
-                        f"Comisión SOAT {vehiculo.placa} ({metodo.replace('_', ' ').title()})"
-                    ),
-                    ingresa_efectivo=ingresa_efectivo,
-                    created_by=current_user.id,
-                )
-            )
-            creados += 1
+            db.add(mov_soat)
+            creados.append(mov_soat)
     return creados
 
 
@@ -5010,38 +5064,67 @@ def cambiar_metodo_pago(
             Decimal(str(vehiculo.total_cobrado or 0)),
         )
 
+    canal_transferencia = exigir_canal_transferencia(
+        nuevo_metodo_normalizado,
+        payload.canal_transferencia,
+        desglose_mixto_validado or payload.desglose_mixto,
+    )
+
     try:
         movimientos_antes = len(movimientos)
+        ids_anteriores = [mov.id for mov in movimientos if mov.id]
+        anular_recaudo_de_movimientos(
+            db,
+            ids_anteriores,
+            anulado_por=current_user.id,
+            motivo=f"Cambio de método de pago: {motivo}",
+        )
+        db.flush()
 
+        movimientos_resultantes: list[MovimientoCaja]
         if nuevo_metodo_normalizado == "mixto":
             for movimiento in movimientos:
                 db.delete(movimiento)
-            movimientos_nuevos = _recrear_movimientos_metodo_mixto(
+            movimientos_resultantes = _recrear_movimientos_metodo_mixto(
                 db=db,
                 current_user=current_user,
                 caja_id=caja.id,
                 vehiculo=vehiculo,
                 desglose=desglose_mixto_validado or {},
+                canal_transferencia=canal_transferencia,
             )
             _set_vehiculo_metodo_pago(db, vehiculo, "mixto")
         elif metodo_anterior == "mixto":
             for movimiento in movimientos:
                 db.delete(movimiento)
-            movimientos_nuevos = _recrear_movimientos_metodo_simple(
+            movimientos_resultantes = _recrear_movimientos_metodo_simple(
                 db=db,
                 current_user=current_user,
                 caja_id=caja.id,
                 vehiculo=vehiculo,
                 nuevo_metodo=nuevo_metodo_normalizado,
                 concepto_nota=f"Cambio de mixto a {nuevo_metodo_normalizado}",
+                canal_transferencia=canal_transferencia,
             )
             _set_vehiculo_metodo_pago(db, vehiculo, nuevo_metodo_normalizado)
         else:
+            canal_mov = canal_para_metodo(nuevo_metodo_normalizado, canal_transferencia)
             for movimiento in movimientos:
                 movimiento.metodo_pago = nuevo_metodo_normalizado
                 movimiento.ingresa_efectivo = nuevo_metodo_normalizado == "efectivo"
-            movimientos_nuevos = len(movimientos)
+                movimiento.canal_transferencia = canal_mov
+            movimientos_resultantes = list(movimientos)
             _set_vehiculo_metodo_pago(db, vehiculo, nuevo_metodo_normalizado)
+
+        db.flush()
+        asentar_recaudo_de_movimientos(
+            db,
+            movimientos_resultantes,
+            sucursal_id=caja.sucursal_id,
+            created_by=current_user.id,
+            canal_transferencia=canal_transferencia,
+        )
+        movimientos_nuevos = len(movimientos_resultantes)
 
         db.commit()
 

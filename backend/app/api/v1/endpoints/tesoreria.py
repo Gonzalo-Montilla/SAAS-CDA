@@ -8,7 +8,7 @@ from sqlalchemy import and_, func, desc, or_
 from datetime import datetime, timedelta, date, timezone
 from decimal import Decimal
 from typing import List, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.core.deps import get_db, get_current_user, get_admin, get_contador_or_admin, get_active_sucursal_id
 from app.core.sucursal_scope import assert_sucursal_in_tenant, comprobante_egreso_scope_sid
@@ -23,6 +23,21 @@ from app.models.tesoreria import (
     DesgloseEfectivoTesoreria,
     MetodoPagoTesoreria
 )
+from app.models.recaudo import MovimientoRecaudo
+from app.models.vehiculo import VehiculoProceso
+from app.services.recaudo import (
+    bounds_dia_colombia_utc_naive,
+    bounds_rango_colombia_utc_naive,
+    destino_recaudo_desde_metodo,
+    es_origen_cobro,
+    monto_con_signo,
+    plan_barrido,
+    plan_conciliacion_datafono,
+    plan_movimiento_fuente_recaudo,
+    resolver_rango_recaudo,
+    saldos_por_destino,
+    nombre_cuenta_principal,
+)
 from app.schemas.tesoreria import (
     MovimientoTesoreriaCreate,
     MovimientoTesoreriaResponse,
@@ -31,6 +46,15 @@ from app.schemas.tesoreria import (
     ConfiguracionTesoreriaResponse,
     ConfiguracionTesoreriaUpdate,
     EstadisticasTesoreria,
+    RecaudoResumen,
+    RecaudoDestinoTotales,
+    RecaudoCuentaPrincipalDesglose,
+    RecaudoConciliacionDatafono,
+    RecaudoMovimientoResponse,
+    RecaudoBarridoCreate,
+    RecaudoConciliarDatafonoCreate,
+    RecaudoAnularRequest,
+    RecaudoCuentaPrincipalNombreUpdate,
     BENEFICIARIO_TIPOS_IDENTIFICACION_TESORERIA,
 )
 from app.utils.comprobantes import generar_comprobante_egreso
@@ -77,6 +101,16 @@ def _filter_movimientos_tesoreria(
             or_(MovimientoTesoreria.anulado == False, MovimientoTesoreria.anulado.is_(None))
         )
     return q
+
+
+def _filtro_solo_efectivo_caja_fuerte(q):
+    """El saldo físico de la bóveda no incluye Nequi/Daviplata/cuenta/cheque."""
+    return q.filter(MovimientoTesoreria.metodo_pago == MetodoPagoTesoreria.EFECTIVO)
+
+
+def _metodo_tesoreria_es_efectivo(metodo) -> bool:
+    val = metodo.value if hasattr(metodo, "value") else str(metodo or "")
+    return val.strip().lower() == "efectivo"
 
 
 # ==================== FUNCIONES AUXILIARES ====================
@@ -289,8 +323,32 @@ def crear_movimiento(
             tid_norm = tid
             num_id_norm = num_id
 
+    metodo_raw = (movimiento_data.metodo_pago or "").strip().lower()
+    try:
+        metodo_enum = MetodoPagoTesoreria(metodo_raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Fuente / medio de pago no válido.",
+        ) from exc
+
+    destino_recaudo = destino_recaudo_desde_metodo(metodo_raw)
+    if destino_recaudo:
+        vigentes_recaudo = _filter_movimientos_recaudo(
+            db.query(MovimientoRecaudo),
+            current_user.tenant_id,
+            active_sucursal_id,
+        ).all()
+        saldos_recaudo = saldos_por_destino(vigentes_recaudo)
+        plan_movimiento_fuente_recaudo(
+            metodo_raw,
+            movimiento_data.tipo,
+            movimiento_data.monto,
+            saldos_recaudo.get(destino_recaudo, Decimal(0)),
+        )
+
     # Validar desglose de efectivo si el método de pago es efectivo
-    if movimiento_data.metodo_pago == "efectivo":
+    if metodo_raw == "efectivo":
         if not movimiento_data.desglose_efectivo:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -367,7 +425,7 @@ def crear_movimiento(
         categoria_egreso=CategoriaEgresoTesoreria(movimiento_data.categoria_egreso) if movimiento_data.categoria_egreso else None,
         monto=monto_final,
         concepto=movimiento_data.concepto,
-        metodo_pago=movimiento_data.metodo_pago,
+        metodo_pago=metodo_enum,
         origen_caja_id=movimiento_data.origen_caja_id,
         numero_comprobante=movimiento_data.numero_comprobante,
         fecha_movimiento=movimiento_data.fecha_movimiento or datetime.now(timezone.utc),
@@ -386,7 +444,7 @@ def crear_movimiento(
     db.flush()  # Generar ID sin hacer commit aún
     
     # Si es efectivo y hay desglose, guardarlo
-    if movimiento_data.metodo_pago == "efectivo" and movimiento_data.desglose_efectivo:
+    if metodo_raw == "efectivo" and movimiento_data.desglose_efectivo:
         desglose = DesgloseEfectivoTesoreria(
             tenant_id=current_user.tenant_id,
             sucursal_id=active_sucursal_id,
@@ -394,6 +452,30 @@ def crear_movimiento(
             **movimiento_data.desglose_efectivo.model_dump()
         )
         db.add(desglose)
+
+    if destino_recaudo:
+        fm = nuevo_movimiento.fecha_movimiento
+        if fm is not None and getattr(fm, "tzinfo", None) is not None:
+            fm = fm.astimezone(timezone.utc).replace(tzinfo=None)
+        db.add(
+            MovimientoRecaudo(
+                tenant_id=current_user.tenant_id,
+                sucursal_id=active_sucursal_id,
+                destino=destino_recaudo,
+                origen="tesoreria",
+                tipo=movimiento_data.tipo,
+                monto=movimiento_data.monto,
+                concepto=(
+                    f"{ben_norm} · {movimiento_data.concepto}"
+                    if ben_norm
+                    else movimiento_data.concepto
+                ),
+                numero_comprobante=movimiento_data.numero_comprobante,
+                movimiento_tesoreria_id=nuevo_movimiento.id,
+                fecha_movimiento=fm or datetime.now(timezone.utc).replace(tzinfo=None),
+                created_by=current_user.id,
+            )
+        )
     
     db.commit()
     db.refresh(nuevo_movimiento)
@@ -526,10 +608,25 @@ def anular_movimiento(
             detail="Este movimiento ya está anulado.",
         )
     motivo = (body.motivo or "").strip() or "Anulado desde el panel de tesorería"
+    ahora = datetime.now(timezone.utc)
     mov.anulado = True
     mov.motivo_anulacion = motivo
     mov.anulado_por = current_user.id
-    mov.fecha_anulacion = datetime.now(timezone.utc)
+    mov.fecha_anulacion = ahora
+    recs = (
+        db.query(MovimientoRecaudo)
+        .filter(
+            MovimientoRecaudo.movimiento_tesoreria_id == mov.id,
+            MovimientoRecaudo.anulado.is_(False),
+        )
+        .all()
+    )
+    ahora_naive = ahora.replace(tzinfo=None)
+    for rec in recs:
+        rec.anulado = True
+        rec.motivo_anulacion = motivo
+        rec.anulado_por = current_user.id
+        rec.fecha_anulacion = ahora_naive
     db.commit()
     db.refresh(mov)
     return mov
@@ -548,10 +645,12 @@ def obtener_saldo_actual(
     Obtener saldo actual de la caja fuerte
     """
     scope_sid = _tesoreria_sucursal_scope(current_user, consolidar_todas, active_sucursal_id)
-    q = _filter_movimientos_tesoreria(
-        db.query(func.sum(MovimientoTesoreria.monto)),
-        current_user.tenant_id,
-        scope_sid,
+    q = _filtro_solo_efectivo_caja_fuerte(
+        _filter_movimientos_tesoreria(
+            db.query(func.sum(MovimientoTesoreria.monto)),
+            current_user.tenant_id,
+            scope_sid,
+        )
     )
     saldo = q.scalar() or Decimal(0)
 
@@ -607,6 +706,8 @@ def obtener_resumen(
     egresos_por_categoria = {}
     
     for mov in movimientos:
+        if not _metodo_tesoreria_es_efectivo(mov.metodo_pago):
+            continue
         if mov.monto > 0:
             total_ingresos += mov.monto
             cat = mov.categoria_ingreso.value if mov.categoria_ingreso else "sin_categoria"
@@ -617,10 +718,12 @@ def obtener_resumen(
             egresos_por_categoria[cat] = egresos_por_categoria.get(cat, Decimal(0)) + abs(mov.monto)
     
     saldo_actual = (
-        _filter_movimientos_tesoreria(
-            db.query(func.sum(MovimientoTesoreria.monto)),
-            current_user.tenant_id,
-            scope_sid,
+        _filtro_solo_efectivo_caja_fuerte(
+            _filter_movimientos_tesoreria(
+                db.query(func.sum(MovimientoTesoreria.monto)),
+                current_user.tenant_id,
+                scope_sid,
+            )
         ).scalar()
         or Decimal(0)
     )
@@ -849,6 +952,361 @@ def obtener_estadisticas(
         categoria_mas_egreso=categoria_mas_egreso,
         monto_categoria_mas_egreso=monto_categoria_mas_egreso
     )
+
+
+def _filter_movimientos_recaudo(q, tenant_id, scope_sid: Optional[UUID], *, solo_activos: bool = True):
+    q = q.filter(MovimientoRecaudo.tenant_id == tenant_id)
+    if scope_sid is not None:
+        q = q.filter(MovimientoRecaudo.sucursal_id == scope_sid)
+    if solo_activos:
+        q = q.filter(MovimientoRecaudo.anulado.is_(False))
+    return q
+
+
+def _recaudo_to_response(rec: MovimientoRecaudo, placa: Optional[str] = None) -> RecaudoMovimientoResponse:
+    return RecaudoMovimientoResponse(
+        id=rec.id,
+        destino=rec.destino,
+        origen=rec.origen,
+        tipo=(rec.tipo or "ingreso"),
+        monto=rec.monto,
+        concepto=rec.concepto,
+        numero_comprobante=rec.numero_comprobante,
+        grupo_id=rec.grupo_id,
+        fecha_movimiento=rec.fecha_movimiento,
+        vehiculo_id=rec.vehiculo_id,
+        placa=placa,
+        caja_id=rec.caja_id,
+        anulado=bool(rec.anulado),
+        movimiento_tesoreria_id=getattr(rec, "movimiento_tesoreria_id", None),
+    )
+
+
+@router.get("/recaudo/resumen", response_model=RecaudoResumen)
+def obtener_resumen_recaudo(
+    fecha: Optional[date] = None,
+    fecha_desde: Optional[date] = None,
+    fecha_hasta: Optional[date] = None,
+    consolidar_todas: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_contador_or_admin),
+    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+):
+    """Recaudo del rango (cobros) + saldos actuales de bancos/billeteras."""
+    dia_desde, dia_hasta = resolver_rango_recaudo(fecha, fecha_desde, fecha_hasta)
+    inicio, fin = bounds_rango_colombia_utc_naive(dia_desde, dia_hasta)
+    scope_sid = _tesoreria_sucursal_scope(current_user, consolidar_todas, active_sucursal_id)
+    vigentes = _filter_movimientos_recaudo(
+        db.query(MovimientoRecaudo),
+        current_user.tenant_id,
+        scope_sid,
+    ).all()
+    saldos = saldos_por_destino(vigentes)
+    por_destino = RecaudoDestinoTotales()
+    cuenta = RecaudoCuentaPrincipalDesglose()
+    total = Decimal(0)
+    bruto_datafono = Decimal(0)
+    comision_dia = Decimal(0)
+    for rec in vigentes:
+        if rec.fecha_movimiento is None:
+            continue
+        if rec.fecha_movimiento < inicio or rec.fecha_movimiento >= fin:
+            continue
+        signed = monto_con_signo(rec.tipo, rec.monto)
+        if es_origen_cobro(rec.origen):
+            total += signed
+            if rec.destino == "cuenta_principal":
+                por_destino.cuenta_principal += signed
+            elif rec.destino == "nequi":
+                por_destino.nequi += signed
+            elif rec.destino == "daviplata":
+                por_destino.daviplata += signed
+            if rec.origen in ("datafono_debito", "datafono_credito"):
+                cuenta.datafono += signed
+                bruto_datafono += signed
+            elif rec.origen == "transferencia" and rec.destino == "cuenta_principal":
+                cuenta.transferencia += signed
+        elif rec.origen == "barrido" and rec.destino == "cuenta_principal":
+            cuenta.barrido += signed
+        elif rec.origen == "comision_datafono":
+            cuenta.comision_datafono += abs(signed)
+            comision_dia += abs(signed)
+    return RecaudoResumen(
+        fecha=dia_hasta,
+        fecha_desde=dia_desde,
+        fecha_hasta=dia_hasta,
+        total=total,
+        por_destino=por_destino,
+        cuenta_principal_desglose=cuenta,
+        saldos=RecaudoDestinoTotales(
+            cuenta_principal=saldos["cuenta_principal"],
+            nequi=saldos["nequi"],
+            daviplata=saldos["daviplata"],
+        ),
+        conciliacion_datafono=RecaudoConciliacionDatafono(
+            bruto=bruto_datafono,
+            comision=comision_dia,
+            neto=bruto_datafono - comision_dia,
+            conciliado=comision_dia > 0,
+        ),
+        cuenta_principal_nombre=nombre_cuenta_principal(
+            db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
+        ),
+    )
+
+
+@router.get("/recaudo/movimientos", response_model=List[RecaudoMovimientoResponse])
+def listar_movimientos_recaudo(
+    fecha: Optional[date] = None,
+    fecha_desde: Optional[date] = None,
+    fecha_hasta: Optional[date] = None,
+    consolidar_todas: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_contador_or_admin),
+    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+):
+    dia_desde, dia_hasta = resolver_rango_recaudo(fecha, fecha_desde, fecha_hasta)
+    inicio, fin = bounds_rango_colombia_utc_naive(dia_desde, dia_hasta)
+    scope_sid = _tesoreria_sucursal_scope(current_user, consolidar_todas, active_sucursal_id)
+    rows = (
+        _filter_movimientos_recaudo(
+            db.query(MovimientoRecaudo),
+            current_user.tenant_id,
+            scope_sid,
+        )
+        .filter(
+            MovimientoRecaudo.fecha_movimiento >= inicio,
+            MovimientoRecaudo.fecha_movimiento < fin,
+        )
+        .order_by(desc(MovimientoRecaudo.fecha_movimiento))
+        .limit(1000)
+        .all()
+    )
+    vehiculo_ids = [r.vehiculo_id for r in rows if r.vehiculo_id]
+    placas: dict = {}
+    if vehiculo_ids:
+        vehiculos = (
+            db.query(VehiculoProceso.id, VehiculoProceso.placa)
+            .filter(VehiculoProceso.id.in_(vehiculo_ids))
+            .all()
+        )
+        placas = {vid: placa for vid, placa in vehiculos}
+    return [
+        _recaudo_to_response(rec, placas.get(rec.vehiculo_id) if rec.vehiculo_id else None)
+        for rec in rows
+    ]
+
+
+@router.put("/recaudo/cuenta-principal")
+def actualizar_cuenta_principal_nombre(
+    body: RecaudoCuentaPrincipalNombreUpdate,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_contador_or_admin),
+):
+    """Nombre del banco o cuenta principal del CDA (lo ve Caja en transferencias)."""
+    tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant no encontrado")
+    nombre = (body.nombre or "").strip()
+    tenant.cuenta_principal_nombre = nombre or None
+    db.commit()
+    db.refresh(tenant)
+    return {"cuenta_principal_nombre": nombre_cuenta_principal(tenant)}
+
+
+@router.post("/recaudo/barrido", response_model=List[RecaudoMovimientoResponse], status_code=status.HTTP_201_CREATED)
+def barrer_recaudo(
+    body: RecaudoBarridoCreate,
+    consolidar_todas: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_contador_or_admin),
+    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+):
+    """Pasa saldo de Nequi o Daviplata a la cuenta principal. No toca caja fuerte."""
+    if consolidar_todas:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El barrido se registra en la sede activa, no en vista consolidada.",
+        )
+    scope_sid = active_sucursal_id
+    vigentes = _filter_movimientos_recaudo(
+        db.query(MovimientoRecaudo),
+        current_user.tenant_id,
+        scope_sid,
+    ).all()
+    saldos = saldos_por_destino(vigentes)
+    origen = (body.origen_destino or "").strip().lower()
+    asientos = plan_barrido(origen, body.monto, saldos.get(origen, Decimal(0)))
+    grupo = uuid4()
+    ahora = datetime.now(timezone.utc).replace(tzinfo=None)
+    etiqueta = "Nequi" if origen == "nequi" else "Daviplata"
+    concepto = (body.concepto or "").strip() or f"Barrido {etiqueta} → cuenta principal"
+    creados: list[MovimientoRecaudo] = []
+    for asiento in asientos:
+        rec = MovimientoRecaudo(
+            tenant_id=current_user.tenant_id,
+            sucursal_id=scope_sid,
+            destino=asiento["destino"],
+            origen=asiento["origen"],
+            tipo=asiento["tipo"],
+            monto=asiento["monto"],
+            concepto=concepto,
+            numero_comprobante=(body.numero_comprobante or "").strip() or None,
+            grupo_id=grupo,
+            fecha_movimiento=ahora,
+            created_by=current_user.id,
+        )
+        db.add(rec)
+        creados.append(rec)
+    db.commit()
+    for rec in creados:
+        db.refresh(rec)
+    return [_recaudo_to_response(rec) for rec in creados]
+
+
+@router.post(
+    "/recaudo/conciliar-datafono",
+    response_model=RecaudoMovimientoResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def conciliar_datafono(
+    body: RecaudoConciliarDatafonoCreate,
+    consolidar_todas: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_contador_or_admin),
+    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+):
+    """Registra la comisión (bruto Caja menos neto del extracto). Ya está en cuenta principal; no es un traslado."""
+    if consolidar_todas:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La conciliación se registra en la sede activa, no en vista consolidada.",
+        )
+    inicio, fin = bounds_dia_colombia_utc_naive(body.fecha)
+    scope_sid = active_sucursal_id
+    del_dia = (
+        _filter_movimientos_recaudo(
+            db.query(MovimientoRecaudo),
+            current_user.tenant_id,
+            scope_sid,
+        )
+        .filter(
+            MovimientoRecaudo.fecha_movimiento >= inicio,
+            MovimientoRecaudo.fecha_movimiento < fin,
+        )
+        .all()
+    )
+    if any((r.origen or "") == "comision_datafono" for r in del_dia):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ese día ya tiene conciliación de datáfono. Anúlela si hay que repetirla.",
+        )
+    bruto = sum(
+        (
+            monto_con_signo(r.tipo, r.monto)
+            for r in del_dia
+            if (r.origen or "") in ("datafono_debito", "datafono_credito")
+        ),
+        Decimal(0),
+    )
+    asiento = plan_conciliacion_datafono(bruto, body.neto_extracto)
+    ahora = datetime.now(timezone.utc).replace(tzinfo=None)
+    fecha_lbl = body.fecha.isoformat()
+    concepto = (body.concepto or "").strip() or (
+        f"Comisión datáfono {fecha_lbl}: bruto ${bruto:,.0f} − neto ${Decimal(str(body.neto_extracto)):,.0f}"
+    )
+    rec = MovimientoRecaudo(
+        tenant_id=current_user.tenant_id,
+        sucursal_id=scope_sid,
+        destino=asiento["destino"],
+        origen=asiento["origen"],
+        tipo=asiento["tipo"],
+        monto=asiento["monto"],
+        concepto=concepto,
+        fecha_movimiento=ahora,
+        created_by=current_user.id,
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    return _recaudo_to_response(rec)
+
+
+@router.post("/recaudo/movimientos/{movimiento_id}/anular", response_model=List[RecaudoMovimientoResponse])
+def anular_movimiento_recaudo(
+    movimiento_id: UUID,
+    body: RecaudoAnularRequest = Body(default_factory=RecaudoAnularRequest),
+    consolidar_todas: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_contador_or_admin),
+    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+):
+    """Anula barrido o conciliación. Los cobros se anulan desde Caja."""
+    scope_sid = _tesoreria_sucursal_scope(current_user, consolidar_todas, active_sucursal_id)
+    rec = (
+        _filter_movimientos_recaudo(
+            db.query(MovimientoRecaudo),
+            current_user.tenant_id,
+            scope_sid,
+            solo_activos=False,
+        )
+        .filter(MovimientoRecaudo.id == movimiento_id)
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Movimiento de recaudo no encontrado")
+    if rec.anulado:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Este movimiento ya está anulado.",
+        )
+    if rec.movimiento_caja_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Este recaudo viene de un cobro de Caja. Anúlelo o cambie el método ahí.",
+        )
+    motivo = (body.motivo or "").strip() or "Anulado desde recaudo"
+    ahora = datetime.now(timezone.utc).replace(tzinfo=None)
+    afectados = [rec]
+    if rec.grupo_id:
+        pares = (
+            _filter_movimientos_recaudo(
+                db.query(MovimientoRecaudo),
+                current_user.tenant_id,
+                scope_sid,
+            )
+            .filter(
+                MovimientoRecaudo.grupo_id == rec.grupo_id,
+                MovimientoRecaudo.id != rec.id,
+            )
+            .all()
+        )
+        afectados.extend(pares)
+    for item in afectados:
+        item.anulado = True
+        item.motivo_anulacion = motivo
+        item.anulado_por = current_user.id
+        item.fecha_anulacion = ahora
+        tes_id = getattr(item, "movimiento_tesoreria_id", None)
+        if tes_id:
+            tes = (
+                db.query(MovimientoTesoreria)
+                .filter(
+                    MovimientoTesoreria.id == tes_id,
+                    MovimientoTesoreria.tenant_id == current_user.tenant_id,
+                    MovimientoTesoreria.anulado.is_(False),
+                )
+                .first()
+            )
+            if tes:
+                tes.anulado = True
+                tes.motivo_anulacion = motivo
+                tes.anulado_por = current_user.id
+                tes.fecha_anulacion = ahora
+    db.commit()
+    for item in afectados:
+        db.refresh(item)
+    return [_recaudo_to_response(item) for item in afectados]
 
 
 # ==================== CONFIGURACIÓN ====================
@@ -1089,11 +1547,14 @@ async def descargar_comprobante_egreso(
 
 @router.get("/categorias")
 def obtener_categorias(
-    current_user: Usuario = Depends(get_admin)
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_admin),
 ):
     """
     Obtener listado de categorías disponibles
     """
+    tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
+    nombre_cuenta = nombre_cuenta_principal(tenant)
     return {
         "ingresos": [
             {"value": "traslado_caja", "label": "Traslado desde Caja Diaria"},
@@ -1115,10 +1576,11 @@ def obtener_categorias(
             {"value": "ajuste_correccion", "label": "Ajuste / corrección de monto"},
         ],
         "metodos_pago": [
-            {"value": "efectivo", "label": "Efectivo"},
-            {"value": "transferencia", "label": "Transferencia"},
+            {"value": "efectivo", "label": "Efectivo (caja fuerte)"},
+            {"value": "nequi", "label": "Nequi"},
+            {"value": "daviplata", "label": "Daviplata"},
+            {"value": "cuenta_principal", "label": nombre_cuenta},
             {"value": "cheque", "label": "Cheque"},
-            {"value": "consignacion", "label": "Consignación"}
         ]
     }
 

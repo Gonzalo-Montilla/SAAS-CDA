@@ -528,12 +528,10 @@ def _metodo_pago_codigo_tesoreria(metodo: MetodoPagoTesoreria) -> str:
     m = metodo.value if hasattr(metodo, "value") else str(metodo)
     if m == "efectivo":
         return "10"
-    if m == "transferencia":
+    if m in ("transferencia", "consignacion", "nequi", "daviplata", "cuenta_principal"):
         return "47"
     if m == "cheque":
         return "13"
-    if m == "consignacion":
-        return "47"
     return "10"
 
 

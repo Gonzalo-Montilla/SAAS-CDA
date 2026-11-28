@@ -58,6 +58,51 @@ export interface DesgloseEfectivoTesoreriaResponse {
   fecha_calculo: string;
 }
 
+export interface RecaudoDestinoTotales {
+  cuenta_principal: number;
+  nequi: number;
+  daviplata: number;
+}
+
+export interface RecaudoResumen {
+  fecha: string;
+  fecha_desde?: string;
+  fecha_hasta?: string;
+  total: number;
+  por_destino: RecaudoDestinoTotales;
+  cuenta_principal_desglose: {
+    datafono: number;
+    transferencia: number;
+    barrido?: number;
+    comision_datafono?: number;
+  };
+  saldos: RecaudoDestinoTotales;
+  conciliacion_datafono: {
+    bruto: number;
+    comision: number;
+    neto: number;
+    conciliado: boolean;
+  };
+  cuenta_principal_nombre?: string;
+}
+
+export interface RecaudoMovimiento {
+  id: string;
+  destino: string;
+  origen: string;
+  tipo?: string;
+  monto: number;
+  concepto: string;
+  numero_comprobante?: string | null;
+  grupo_id?: string | null;
+  fecha_movimiento: string;
+  vehiculo_id?: string | null;
+  placa?: string | null;
+  caja_id?: string | null;
+  anulado?: boolean;
+  movimiento_tesoreria_id?: string | null;
+}
+
 export interface ConfiguracionTesoreria {
   id: string;
   saldo_minimo_alerta: number;
@@ -220,6 +265,64 @@ export const tesoreriaApi = {
   // Categorías
   obtenerCategorias: async (): Promise<CategoriasResponse> => {
     const response = await apiClient.get<CategoriasResponse>('/tesoreria/categorias');
+    return response.data;
+  },
+
+  obtenerResumenRecaudo: async (params?: {
+    fecha?: string;
+    fecha_desde?: string;
+    fecha_hasta?: string;
+    consolidar_todas?: boolean;
+  }): Promise<RecaudoResumen> => {
+    const response = await apiClient.get<RecaudoResumen>('/tesoreria/recaudo/resumen', { params });
+    return response.data;
+  },
+
+  listarMovimientosRecaudo: async (params?: {
+    fecha?: string;
+    fecha_desde?: string;
+    fecha_hasta?: string;
+    consolidar_todas?: boolean;
+  }): Promise<RecaudoMovimiento[]> => {
+    const response = await apiClient.get<RecaudoMovimiento[]>('/tesoreria/recaudo/movimientos', { params });
+    return response.data;
+  },
+
+  actualizarCuentaPrincipal: async (nombre: string): Promise<{ cuenta_principal_nombre: string }> => {
+    const response = await apiClient.put<{ cuenta_principal_nombre: string }>(
+      '/tesoreria/recaudo/cuenta-principal',
+      { nombre },
+    );
+    return response.data;
+  },
+
+  barrerRecaudo: async (data: {
+    origen_destino: 'nequi' | 'daviplata';
+    monto: number;
+    numero_comprobante?: string;
+    concepto?: string;
+  }): Promise<RecaudoMovimiento[]> => {
+    const response = await apiClient.post<RecaudoMovimiento[]>('/tesoreria/recaudo/barrido', data);
+    return response.data;
+  },
+
+  conciliarDatafono: async (data: {
+    fecha: string;
+    neto_extracto: number;
+    concepto?: string;
+  }): Promise<RecaudoMovimiento> => {
+    const response = await apiClient.post<RecaudoMovimiento>('/tesoreria/recaudo/conciliar-datafono', data);
+    return response.data;
+  },
+
+  anularMovimientoRecaudo: async (
+    movimientoId: string,
+    motivo?: string,
+  ): Promise<RecaudoMovimiento[]> => {
+    const response = await apiClient.post<RecaudoMovimiento[]>(
+      `/tesoreria/recaudo/movimientos/${movimientoId}/anular`,
+      { motivo },
+    );
     return response.data;
   },
 

@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { cargarLogoCDAConDimensiones } from './logoBase64';
 import { formatCOP } from './formatNumber';
+import { formatDate, formatDateTimeShort, formatTime, formatDateForInput } from './formatDate';
 
 interface DatosVentaSOATPDF {
   placa: string;
@@ -167,15 +168,8 @@ export async function generarPDFVentaSOAT(datos: DatosVentaSOATPDF): Promise<str
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   
-  const fechaFormateada = datos.fecha.toLocaleDateString('es-CO', { 
-    day: '2-digit', 
-    month: 'long', 
-    year: 'numeric' 
-  });
-  const horaFormateada = datos.fecha.toLocaleTimeString('es-CO', { 
-    hour: '2-digit', 
-    minute: '2-digit' 
-  });
+  const fechaFormateada = formatDate(datos.fecha);
+  const horaFormateada = formatTime(datos.fecha);
   
   y = addText(`Fecha: ${fechaFormateada}`, leftMargin, y);
   y = addText(`Hora: ${horaFormateada}`, leftMargin, y);
@@ -227,10 +221,10 @@ export async function generarPDFVentaSOAT(datos: DatosVentaSOATPDF): Promise<str
   doc.setFontSize(7);
   doc.setFont('helvetica', 'italic');
   doc.setTextColor(100, 100, 100);
-  doc.text(`Generado: ${new Date().toLocaleString('es-CO')}`, pageWidth / 2, footerY + 7, { align: 'center' });
+  doc.text(`Generado: ${formatDateTimeShort(new Date())}`, pageWidth / 2, footerY + 7, { align: 'center' });
   
   // Generar nombre de archivo
-  const timestamp = datos.fecha.toISOString().slice(0, 19).replace(/:/g, '-');
+  const timestamp = formatDateForInput(datos.fecha);
   const nombreArchivo = `Recibo_SOAT_${datos.placa}_${timestamp}.pdf`;
   
   // Guardar PDF
