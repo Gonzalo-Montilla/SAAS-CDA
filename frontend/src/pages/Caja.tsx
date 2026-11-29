@@ -1013,7 +1013,7 @@ function VehiculosPendientes({
       }
       if (token === sarlaftFollowupTokenRef.current) {
         showToast(
-          'info',
+          'warning',
           'Listas nacionales',
           'El cobro ya quedó. La consulta de listas sigue en SARLAFT; el oficial la verá ahí.',
         );
