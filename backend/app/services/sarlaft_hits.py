@@ -1,0 +1,304 @@
+"""Normaliza hits_json SARLAFT (OpenSanctions legado + listas nacionales)."""
+from __future__ import annotations
+
+from typing import Any
+from urllib.parse import urlparse
+
+
+def opensanctions_results_from_hits(hits_json: Any) -> list[dict]:
+    if isinstance(hits_json, list):
+        return [row for row in hits_json if isinstance(row, dict)]
+    if isinstance(hits_json, dict):
+        raw = hits_json.get("opensanctions")
+        if isinstance(raw, list):
+            return [row for row in raw if isinstance(row, dict)]
+    return []
+
+
+def national_sources_from_hits(hits_json: Any) -> dict[str, dict]:
+    if not isinstance(hits_json, dict):
+        return {}
+    raw = hits_json.get("national")
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, dict] = {}
+    for key, value in raw.items():
+        if isinstance(value, dict):
+            out[str(key)] = value
+    return out
+
+
+def identity_from_hits(hits_json: Any) -> dict[str, Any] | None:
+    if not isinstance(hits_json, dict):
+        return None
+    raw = hits_json.get("identity")
+    return raw if isinstance(raw, dict) else None
+
+
+def extract_source_urls(hits_json: Any) -> list[str]:
+    urls: list[str] = []
+    for hit in opensanctions_results_from_hits(hits_json):
+        props = hit.get("properties")
+        if not isinstance(props, dict):
+            continue
+        source_list = props.get("sourceUrl") or props.get("website")
+        if isinstance(source_list, list):
+            for item in source_list:
+                v = str(item or "").strip()
+                if v:
+                    urls.append(v)
+    return urls
+
+
+def colombia_coverage_from_national(sources: dict[str, dict]) -> bool:
+    if not sources:
+        return False
+    required = ("policia", "procuraduria", "contraloria")
+    return all(str(sources.get(k, {}).get("status") or "") in {"hit", "clean", "omitido"} for k in required)
+
+
+def national_hit_count(sources: dict[str, dict]) -> int:
+    return sum(1 for row in sources.values() if bool(row.get("hit")))
+
+
+_RISK_RANK = {"verde": 0, "amarillo": 1, "rojo": 2}
+
+
+def upgrade_risk_level(current: str | None, incoming: str | None) -> str:
+    """Nunca baja el semáforo: verde < amarillo < rojo."""
+    cur = (current or "verde").strip().lower()
+    inc = (incoming or "verde").strip().lower()
+    if cur not in _RISK_RANK:
+        cur = "verde"
+    if inc not in _RISK_RANK:
+        inc = "verde"
+    return inc if _RISK_RANK[inc] > _RISK_RANK[cur] else cur
+
+
+def risk_from_engine_alerts(alerts: list[dict] | None) -> str:
+    rows = alerts if isinstance(alerts, list) else []
+    if not rows:
+        return "verde"
+    if any(str(item.get("alert_level") or "").strip().lower() == "critica" for item in rows):
+        return "rojo"
+    return "amarillo"
+
+
+NATIONAL_LIST_META: tuple[tuple[str, str], ...] = (
+    ("policia", "Policía Nacional"),
+    ("procuraduria", "Procuraduría"),
+    ("contraloria", "Contraloría"),
+)
+
+OS_LIST_META: tuple[tuple[str, str], ...] = (
+    ("ofac", "OFAC"),
+    ("onu", "ONU"),
+    ("europea", "Listas europeas"),
+)
+
+
+def risk_from_national_sources(sources: dict[str, dict] | None) -> str:
+    """Solo coincidencias suben el semáforo. Fuente caída no es hallazgo."""
+    rows = sources if isinstance(sources, dict) else {}
+    if any(isinstance(item, dict) and bool(item.get("hit")) for item in rows.values()):
+        return "rojo"
+    return "verde"
+
+
+def national_unavailable_labels(sources: dict[str, dict] | None) -> list[str]:
+    rows = sources if isinstance(sources, dict) else {}
+    out: list[str] = []
+    for key, label in NATIONAL_LIST_META:
+        item = rows.get(key)
+        if isinstance(item, dict) and str(item.get("status") or "").strip().lower() == "error_fuente":
+            out.append(label)
+    return out
+
+
+def consulted_list_rows(hits_json: Any) -> list[dict[str, Any]]:
+    """Listas consultadas (no el proveedor). Omitido no entra."""
+    _, coverage = source_coverage_from_hits(hits_json)
+    national = national_sources_from_hits(hits_json)
+    rows: list[dict[str, Any]] = []
+    for key, label in OS_LIST_META:
+        hit = bool(coverage.get(key))
+        rows.append(
+            {
+                "key": key,
+                "label": label,
+                "status": "hit" if hit else "clean",
+                "mensaje": None,
+            }
+        )
+    for key, label in NATIONAL_LIST_META:
+        item = national.get(key) if isinstance(national.get(key), dict) else None
+        if not item:
+            if national:
+                rows.append({"key": key, "label": label, "status": "no_consultado", "mensaje": None})
+            continue
+        status = str(item.get("status") or "").strip().lower()
+        if status == "omitido":
+            continue
+        rows.append(
+            {
+                "key": key,
+                "label": label,
+                "status": status or "no_consultado",
+                "mensaje": str(item.get("mensaje") or "").strip() or None,
+            }
+        )
+    return rows
+
+
+def manual_consult_concept(
+    risk_level: str | None,
+    coverage: dict[str, bool] | None,
+    *,
+    unavailable: list[str] | None = None,
+) -> tuple[str, str, bool]:
+    """Concepto operativo de una consulta manual (no es dictamen jurídico)."""
+    cov = coverage if isinstance(coverage, dict) else {}
+    missing = [x for x in (unavailable or []) if str(x).strip()]
+    vinc = bool(cov.get("onu") or cov.get("ofac"))
+    risk = (risk_level or "verde").strip().lower()
+    if risk == "rojo" and vinc:
+        return (
+            "RECHAZADO / ESCALAR",
+            "Coincidencia en lista vinculante (ONU/OFAC). Documentar DDI y valorar ROS inmediato a SIREL.",
+            True,
+        )
+    if risk == "rojo":
+        return (
+            "RECHAZADO / DDI",
+            "Coincidencia en listas nacionales. El oficial decide si hay operación sospechosa. No es ROS automático.",
+            False,
+        )
+    if risk == "amarillo":
+        extra = f" {', '.join(missing)} no respondió; reconsultar esa fuente, no es un hallazgo." if missing else ""
+        return (
+            "REQUIERE DDI",
+            f"Coincidencia parcial. El oficial decide si abre DDI.{extra}",
+            False,
+        )
+    if missing:
+        names = ", ".join(missing)
+        return (
+            "FAVORABLE",
+            f"Sin coincidencias en las listas que respondieron. {names} no respondió: no es un hallazgo "
+            "sobre este sujeto. Reconsultar en 15–30 min.",
+            False,
+        )
+    return (
+        "FAVORABLE",
+        "Sin coincidencias relevantes. Puede emitir certificado de consulta.",
+        False,
+    )
+
+
+def classify_combined_risk(
+    *,
+    os_risk_level: str | None = None,
+    engine_alerts: list[dict] | None = None,
+    national_sources: dict[str, dict] | None = None,
+) -> str:
+    level = upgrade_risk_level("verde", os_risk_level)
+    level = upgrade_risk_level(level, risk_from_engine_alerts(engine_alerts))
+    return upgrade_risk_level(level, risk_from_national_sources(national_sources))
+
+
+def build_stored_hits(
+    *,
+    opensanctions: list[dict] | None,
+    national: dict[str, dict] | None = None,
+    identity: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "schema_version": 2,
+        "opensanctions": opensanctions if isinstance(opensanctions, list) else [],
+        "national": national if isinstance(national, dict) else {},
+        "identity": identity if isinstance(identity, dict) else None,
+    }
+
+
+def source_coverage_from_hits(hits_json: Any) -> tuple[list[str], dict[str, bool]]:
+    urls = extract_source_urls(hits_json)
+    labels: list[str] = [label for _, label in OS_LIST_META]
+    coverage = {
+        "colombia": False,
+        "onu": False,
+        "ofac": False,
+        "europea": False,
+        "otras": False,
+    }
+    colombia_markers = (
+        ".gov.co",
+        ".co/",
+        "colombia",
+        "policia.gov.co",
+        "procuraduria.gov.co",
+        "fiscalia.gov.co",
+        "ramajudicial.gov.co",
+        "supersociedades.gov.co",
+        "dian.gov.co",
+        "rues.org.co",
+    )
+    european_markers = (
+        "europa.eu",
+        "eu sanctions",
+        "european union",
+        "ofsi",
+        "gov.uk",
+        "hmt-sanctions",
+        "fiu.net",
+        "consilium.europa.eu",
+    )
+    for raw in urls:
+        low = raw.lower()
+        if any(marker in low for marker in colombia_markers):
+            continue
+        if "un.org" in low or "unitednations" in low:
+            coverage["onu"] = True
+            continue
+        if "ofac" in low or "treasury.gov" in low:
+            coverage["ofac"] = True
+            continue
+        if any(marker in low for marker in european_markers):
+            coverage["europea"] = True
+            continue
+        coverage["otras"] = True
+
+    national = national_sources_from_hits(hits_json)
+    if national:
+        coverage["colombia"] = colombia_coverage_from_national(national)
+        for key, label in NATIONAL_LIST_META:
+            item = national.get(key)
+            status = str((item or {}).get("status") or "").strip().lower() if isinstance(item, dict) else ""
+            if status == "omitido":
+                continue
+            if label not in labels:
+                labels.append(label)
+    elif isinstance(hits_json, list):
+        for raw in urls:
+            low = raw.lower()
+            if any(marker in low for marker in colombia_markers):
+                if "Colombia (fuentes locales/relacionadas)" not in labels:
+                    labels.append("Colombia (fuentes locales/relacionadas)")
+                coverage["colombia"] = True
+                break
+    return labels, coverage
+
+
+def national_status_label(row: dict[str, Any] | None) -> str:
+    if not isinstance(row, dict):
+        return "NO CONSULTADO"
+    status = str(row.get("status") or "").strip().lower()
+    mensaje = str(row.get("mensaje") or "").strip()
+    if status == "hit":
+        return f"COINCIDENCIA{f': {mensaje}' if mensaje else ''}"
+    if status == "clean":
+        return f"SIN COINCIDENCIAS{f': {mensaje}' if mensaje else ''}"
+    if status == "omitido":
+        return mensaje or "NO APLICA"
+    if status == "error_fuente":
+        return f"FUENTE NO DISPONIBLE{f': {mensaje}' if mensaje else ''}"
+    return mensaje or "NO CONSULTADO"

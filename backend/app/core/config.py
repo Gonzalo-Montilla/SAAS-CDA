@@ -123,6 +123,33 @@ class Settings(BaseSettings):
     CORESOFT_TIMEOUT_SECONDS: float = Field(default=15.0, ge=1.0, le=60.0, env="CORESOFT_TIMEOUT_SECONDS")
     CORESOFT_RUNT_SERVICE_PATH: str = Field(default="/api/runt", env="CORESOFT_RUNT_SERVICE_PATH")
     CORESOFT_RUNT_CACHE_TTL_SECONDS: int = Field(default=600, ge=0, le=86400, env="CORESOFT_RUNT_CACHE_TTL_SECONDS")
+    CORESOFT_CEDULA_SERVICE_PATH: str = Field(default="/api/cedula", env="CORESOFT_CEDULA_SERVICE_PATH")
+    CORESOFT_RUES_SERVICE_PATH: str = Field(default="/api/rues", env="CORESOFT_RUES_SERVICE_PATH")
+    CORESOFT_POLICIA_SERVICE_PATH: str = Field(default="/api/antecedentes_policia", env="CORESOFT_POLICIA_SERVICE_PATH")
+    CORESOFT_PROCURADURIA_SERVICE_PATH: str = Field(
+        default="/api/antecedentes_procuraduria",
+        env="CORESOFT_PROCURADURIA_SERVICE_PATH",
+    )
+    CORESOFT_CONTRALORIA_SERVICE_PATH: str = Field(default="/api/contraloria", env="CORESOFT_CONTRALORIA_SERVICE_PATH")
+    CORESOFT_SARLAFT_CACHE_TTL_SECONDS: int = Field(
+        default=86400,
+        ge=0,
+        le=604800,
+        env="CORESOFT_SARLAFT_CACHE_TTL_SECONDS",
+    )
+    SARLAFT_IDENTITY_LOOKUP_MAX_PER_MINUTE: int = Field(
+        default=20,
+        ge=1,
+        le=120,
+        env="SARLAFT_IDENTITY_LOOKUP_MAX_PER_MINUTE",
+    )
+    SARLAFT_NATIONAL_ASYNC_ENABLED: bool = Field(default=True, env="SARLAFT_NATIONAL_ASYNC_ENABLED")
+    SARLAFT_NATIONAL_ASYNC_BATCH_LIMIT: int = Field(
+        default=100,
+        ge=1,
+        le=2000,
+        env="SARLAFT_NATIONAL_ASYNC_BATCH_LIMIT",
+    )
     # Proveedor alterno económico para autocompletar datos técnicos del vehículo por placa.
     RUNT_LOOKUP_PROVIDER: str = Field(default="verifik", env="RUNT_LOOKUP_PROVIDER")
     RUNT_FALLBACK_TO_CORESOFT_ON_EMPTY: bool = Field(default=True, env="RUNT_FALLBACK_TO_CORESOFT_ON_EMPTY")
@@ -192,6 +219,17 @@ class Settings(BaseSettings):
     )
     SARLAFT_UNUSUAL_CRITICAL_COUNT_THRESHOLD: int = Field(
         default=10, ge=2, le=500, env="SARLAFT_UNUSUAL_CRITICAL_COUNT_THRESHOLD"
+    )
+    SARLAFT_UNUSUAL_RULE_COOLDOWN_HOURS: int = Field(
+        default=24, ge=1, le=720, env="SARLAFT_UNUSUAL_RULE_COOLDOWN_HOURS"
+    )
+    SARLAFT_UNUSUAL_FREQ_7D_THRESHOLD: int = Field(default=3, ge=2, le=100, env="SARLAFT_UNUSUAL_FREQ_7D_THRESHOLD")
+    SARLAFT_UNUSUAL_FREQ_7D_PLACAS_THRESHOLD: int = Field(
+        default=2, ge=1, le=100, env="SARLAFT_UNUSUAL_FREQ_7D_PLACAS_THRESHOLD"
+    )
+    SARLAFT_UNUSUAL_FREQ_30D_THRESHOLD: int = Field(default=3, ge=2, le=100, env="SARLAFT_UNUSUAL_FREQ_30D_THRESHOLD")
+    SARLAFT_UNUSUAL_FREQ_30D_PLACAS_THRESHOLD: int = Field(
+        default=3, ge=1, le=100, env="SARLAFT_UNUSUAL_FREQ_30D_PLACAS_THRESHOLD"
     )
     # SARLAFT - Señal inter-CDA (anonimizada)
     SARLAFT_INTERCDA_ENABLED: bool = Field(default=True, env="SARLAFT_INTERCDA_ENABLED")

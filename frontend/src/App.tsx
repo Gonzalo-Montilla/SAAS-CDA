@@ -31,6 +31,7 @@ const Documentos = lazy(() => import('./pages/Documentos'));
 const Nomina = lazy(() => import('./pages/Nomina'));
 const Contador = lazy(() => import('./pages/Contador'));
 const Sarlaft = lazy(() => import('./pages/Sarlaft'));
+const SarlaftVerificarPublico = lazy(() => import('./pages/SarlaftVerificarPublico'));
 const Calidad = lazy(() => import('./pages/Calidad'));
 const Comunicaciones = lazy(() => import('./pages/Comunicaciones'));
 const CalidadEncuesta = lazy(() => import('./pages/CalidadEncuesta'));
@@ -302,6 +303,10 @@ function App() {
             />
                 <Route path="/calidad/encuesta/:token" element={<CalidadEncuesta />} />
                 <Route path="/agendar/:tenantSlug" element={<AgendarPublico />} />
+                <Route
+                  path="/sarlaft/verificar/:tenantSlug/:certificateCode"
+                  element={<SarlaftVerificarPublico />}
+                />
                 <Route path="/:tenantSlug" element={<Login />} />
                 <Route path="/" element={<HomeRedirect />} />
                   </Routes>

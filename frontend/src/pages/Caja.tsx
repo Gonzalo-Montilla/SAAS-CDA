@@ -1047,7 +1047,8 @@ function VehiculosPendientes({
           <div>
             <h4 className="text-lg font-bold text-slate-900">Alerta SARLAFT detectada</h4>
             <p className="mt-1 text-sm text-slate-700">
-              Remite al cliente al Oficial de Cumplimiento para validación del formulario DDI.
+              El cobro ya quedó registrado. El cliente puede continuar. Avisa al Oficial de
+              Cumplimiento para la debida diligencia (DDI).
             </p>
           </div>
         </div>
@@ -1583,7 +1584,7 @@ function ModalCobro({
       if (vehiculoCobrado.sarlaft_alert_generated) {
         onSarlaftEscalation(
           vehiculoCobrado.sarlaft_alert_message ||
-            'Remite al cliente con el Oficial de Cumplimiento para DDI obligatoria.',
+            'El cobro ya quedó registrado. Avisa al Oficial de Cumplimiento. El cliente puede continuar.',
         );
       }
       

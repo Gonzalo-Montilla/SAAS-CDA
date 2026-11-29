@@ -2808,6 +2808,38 @@ def ensure_sarlaft_schema(db):
     )
     db.execute(
         text(
+            """
+            CREATE TABLE IF NOT EXISTS sarlaft_national_jobs (
+                id UUID PRIMARY KEY,
+                tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+                source_case_id UUID NOT NULL REFERENCES sarlaft_cases(id) ON DELETE CASCADE,
+                doc_type VARCHAR(20),
+                doc_number VARCHAR(60) NOT NULL,
+                full_name VARCHAR(220),
+                subject_type VARCHAR(20) NOT NULL DEFAULT 'natural',
+                status VARCHAR(20) NOT NULL DEFAULT 'queued',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_run_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+                started_at TIMESTAMP WITHOUT TIME ZONE,
+                finished_at TIMESTAMP WITHOUT TIME ZONE,
+                last_error TEXT,
+                created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+    )
+    db.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS idx_sarlaft_national_jobs_status_next ON sarlaft_national_jobs(status, next_run_at ASC)"
+        )
+    )
+    db.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS idx_sarlaft_national_jobs_tenant_created ON sarlaft_national_jobs(tenant_id, created_at DESC)"
+        )
+    )
+    db.execute(
+        text(
             "CREATE INDEX IF NOT EXISTS idx_sarlaft_manual_checks_tenant_created ON sarlaft_manual_checks(tenant_id, created_at DESC)"
         )
     )
@@ -3621,6 +3653,7 @@ def init_db():
     from app.models.sarlaft_batch_row import SarlaftBatchRow  # noqa: F401
     from app.models.sarlaft_intercda_job import SarlaftIntercdaJob  # noqa: F401
     from app.models.sarlaft_intercda_signal import SarlaftIntercdaSignal  # noqa: F401
+    from app.models.sarlaft_national_job import SarlaftNationalJob  # noqa: F401
     from app.models.iva_provision import IvaProvisionRegistro  # noqa: F401
     from app.models.exogena import (  # noqa: F401
         ExogenaAnualParametro,

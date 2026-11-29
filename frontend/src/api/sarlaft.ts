@@ -94,6 +94,37 @@ export const sarlaftApi = {
     return response.data;
   },
 
+  lookupIdentity: async (payload: {
+    subject_type: 'natural' | 'juridica';
+    doc_type?: string | null;
+    doc_number: string;
+  }): Promise<{
+    encontrado: boolean;
+    subject_type: string;
+    doc_type?: string | null;
+    doc_number?: string | null;
+    full_name?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    economic_activity?: string | null;
+    legal_representative?: string | null;
+    fecha_nacimiento?: string | null;
+    fecha_expedicion?: string | null;
+    lugar_expedicion?: string | null;
+    lugar_nacimiento?: string | null;
+    matricula?: string | null;
+    camara?: string | null;
+    ciudad?: string | null;
+    estado?: string | null;
+    ciiu?: string | null;
+    tipo_sociedad?: string | null;
+    cached?: boolean;
+    fuente: string;
+  }> => {
+    const response = await apiClient.post('/sarlaft/identity-lookup', payload);
+    return response.data;
+  },
+
   createManualCheck: async (payload: {
     subject_type: 'natural' | 'juridica';
     full_name: string;
@@ -109,6 +140,7 @@ export const sarlaftApi = {
     nationality?: string | null;
     birth_date?: string | null;
     notes?: string | null;
+    identity_snapshot?: Record<string, string | null | undefined> | null;
   }): Promise<SarlaftManualCheck> => {
     const response = await apiClient.post<SarlaftManualCheck>('/sarlaft/manual-checks', payload);
     return response.data;
@@ -286,6 +318,28 @@ export const sarlaftApi = {
       if (m?.[1]) filename = m[1].trim().replace(/^"|"$/g, '');
     }
     return { blob: response.data as Blob, filename };
+  },
+
+  verifyCertificatePublic: async (
+    tenantSlug: string,
+    certificateCode: string
+  ): Promise<{
+    tenant_slug?: string | null;
+    certificate_code: string;
+    valido: boolean;
+    generated_at?: string | null;
+    full_name?: string | null;
+    doc_type?: string | null;
+    doc_number?: string | null;
+    risk_level?: string | null;
+    result_label?: string | null;
+    detail?: string | null;
+  }> => {
+    const response = await apiClient.get(
+      `/sarlaft/manual-checks/certificate/v/${encodeURIComponent(tenantSlug)}/${encodeURIComponent(certificateCode)}`,
+      { params: { formato: 'json' } }
+    );
+    return response.data;
   },
 
   downloadManualCheckCertificate: async (

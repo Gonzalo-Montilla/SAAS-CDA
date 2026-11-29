@@ -79,6 +79,8 @@ from app.services.sarlaft_internal_alert_engine import (
     evaluate_unusual_operation_rules,
 )
 from app.services.sarlaft_intercda_async import enqueue_intercda_job
+from app.services.sarlaft_national_async import enqueue_national_screening_job
+from app.services.sarlaft_hits import risk_from_engine_alerts, upgrade_risk_level
 from app.utils.email import (
     enviar_email,
     enviar_email_con_adjuntos,
@@ -2305,15 +2307,27 @@ def _upsert_sarlaft_en_cobro(
     if not bool(profile.enabled):
         return {"alerts_generated": 0, "requires_officer_review": False, "alert_messages": []}
 
-    # Motor robusto SIEMPRE activo (independiente de API externa).
+    extra_parties = (
+        db.query(SarlaftCaseParty)
+        .filter(
+            SarlaftCaseParty.case_id == case.id,
+            SarlaftCaseParty.tenant_id == current_user.tenant_id,
+            SarlaftCaseParty.role.in_(["pagador", "propietario"]),
+        )
+        .all()
+    )
+    extra_docs = [p.doc_number for p in extra_parties if (p.doc_number or "").strip()]
     rule_alerts = evaluate_unusual_operation_rules(
         db,
         tenant_id=current_user.tenant_id,
         cliente_doc_number=party.doc_number or "",
+        extra_doc_numbers=extra_docs,
+        cash_amount_cop=case.cash_amount_cop,
+        cash_threshold_cop=profile.cash_threshold_cop,
     )
     for ra in rule_alerts:
         alerts_generated += 1
-        alert_messages.append(str(ra.get("reason") or ra.get("rule_code") or "motor_interno"))
+        alert_messages.append(str(ra.get("message") or ra.get("reason") or ra.get("rule_code") or "motor_interno"))
         log_sarlaft_event(
             db,
             tenant_id=current_user.tenant_id,
@@ -2326,6 +2340,7 @@ def _upsert_sarlaft_en_cobro(
                 "operation_classification": str(ra.get("operation_classification") or "operacion_inusual"),
                 "rule_code": str(ra.get("rule_code") or "N/A"),
                 "reason": str(ra.get("reason") or "motor_interno"),
+                "message": str(ra.get("message") or ""),
                 "window_days": int(ra.get("window_days") or 0),
                 "metrics": ra.get("metrics") if isinstance(ra.get("metrics"), dict) else {},
                 "payment_method": case.payment_method,
@@ -2334,6 +2349,11 @@ def _upsert_sarlaft_en_cobro(
                 "cliente_doc_number": party.doc_number,
             },
         )
+
+    engine_risk = risk_from_engine_alerts(rule_alerts)
+    case.risk_level = upgrade_risk_level(case.risk_level, engine_risk)
+    if engine_risk == "rojo":
+        case.status = "in_review"
 
     if bool(settings.SARLAFT_INTERCDA_ASYNC_ENABLED):
         enqueue_intercda_job(
@@ -2400,6 +2420,7 @@ def _upsert_sarlaft_en_cobro(
     dataset = (settings.OPENSANCTIONS_MATCH_DATASET or "default").strip() or "default"
     threshold = float(settings.OPENSANCTIONS_ALERT_SCORE_THRESHOLD or 0.75)
     auto_red_threshold = float(settings.OPENSANCTIONS_AUTO_RED_SCORE_THRESHOLD or 0.95)
+    os_hit = False
     try:
         screening = open_sanctions_match(
             schema="Person",
@@ -2418,9 +2439,13 @@ def _upsert_sarlaft_en_cobro(
             threshold=threshold,
             auto_red_threshold=auto_red_threshold,
         )
-        case.risk_level = risk_level
+        case.risk_level = upgrade_risk_level(case.risk_level, risk_level)
         case.risk_score = Decimal(str(round(max_score * 100, 2)))
-        case.status = status_case
+        if case.risk_level == "rojo":
+            case.status = "in_review"
+        elif status_case:
+            case.status = status_case
+        os_hit = int(hits_count or 0) > 0 or risk_level in {"amarillo", "rojo"}
 
         log_sarlaft_event(
             db,
@@ -2471,11 +2496,42 @@ def _upsert_sarlaft_en_cobro(
             entity_id=case.id,
             after_json={"error": str(exc)},
         )
-        if not bool(profile.api_fallback_to_manual):
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"No fue posible ejecutar screening SARLAFT automático en cobro: {exc}",
-            ) from exc
+        # El cobro ya quedó: nunca devolver 502 por OpenSanctions.
+    if bool(settings.SARLAFT_NATIONAL_ASYNC_ENABLED):
+        try:
+            enqueue_national_screening_job(
+                db,
+                tenant_id=current_user.tenant_id,
+                source_case_id=case.id,
+                doc_number=party.doc_number or "",
+                doc_type=party.doc_type,
+                full_name=party.full_name,
+                subject_type="natural",
+            )
+            log_sarlaft_event(
+                db,
+                tenant_id=current_user.tenant_id,
+                actor_user=current_user,
+                action="national_screening_enqueued",
+                entity_type="national_job",
+                entity_id=case.id,
+                after_json={
+                    "source_case_id": str(case.id),
+                    "engine_alerts": len(rule_alerts),
+                    "os_hit": bool(os_hit),
+                    "enqueue_all_api_cobros": True,
+                },
+            )
+        except Exception as exc:
+            log_sarlaft_event(
+                db,
+                tenant_id=current_user.tenant_id,
+                actor_user=current_user,
+                action="national_screening_enqueue_failed",
+                entity_type="national_job",
+                entity_id=case.id,
+                after_json={"error": str(exc)[:300]},
+            )
     return {
         "alerts_generated": alerts_generated,
         "requires_officer_review": alerts_generated > 0,
@@ -3966,25 +4022,29 @@ def cobrar_vehiculo(
             cash_amount_cop = Decimal(str(vehiculo.total_cobrado or 0))
             if metodo_pago not in {"efectivo", "mixto"}:
                 cash_amount_cop = Decimal("0")
-            sarlaft_eval_result = _upsert_sarlaft_en_cobro(
-                db=db,
-                current_user=current_user,
-                tenant=tenant_row,
-                active_sucursal_id=active_sucursal_id,
-                vehiculo=vehiculo,
-                payment_method=metodo_pago,
-                transaction_amount_cop=Decimal(str(vehiculo.total_cobrado or 0)),
-                cash_amount_cop=cash_amount_cop,
-            )
-            db.commit()
+            try:
+                sarlaft_eval_result = _upsert_sarlaft_en_cobro(
+                    db=db,
+                    current_user=current_user,
+                    tenant=tenant_row,
+                    active_sucursal_id=active_sucursal_id,
+                    vehiculo=vehiculo,
+                    payment_method=metodo_pago,
+                    transaction_amount_cop=Decimal(str(vehiculo.total_cobrado or 0)),
+                    cash_amount_cop=cash_amount_cop,
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                _log_veh.exception("SARLAFT en cobro falló; el pago ya estaba registrado")
 
         alert_count = int(sarlaft_eval_result.get("alerts_generated") or 0)
         requires_officer = bool(sarlaft_eval_result.get("requires_officer_review"))
         if requires_officer:
             msg_suffix = f" ({alert_count} alerta{'s' if alert_count != 1 else ''})" if alert_count > 0 else ""
             alert_text = (
-                "Cliente con alerta SARLAFT: remitir a Oficial de Cumplimiento para DDI obligatoria"
-                f"{msg_suffix}."
+                "El cobro ya quedó registrado. Avisa al Oficial de Cumplimiento para la debida "
+                f"diligencia (DDI){msg_suffix}. El cliente puede continuar."
             )
         else:
             alert_text = None

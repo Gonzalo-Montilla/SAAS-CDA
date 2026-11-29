@@ -229,6 +229,23 @@ export interface SarlaftManualCheck {
     europea?: boolean;
     otras?: boolean;
   };
+  national_sources?: Record<string, {
+    fuente?: string;
+    status?: 'hit' | 'clean' | 'error_fuente' | 'omitido' | string;
+    hit?: boolean;
+    mensaje?: string | null;
+    nombre?: string | null;
+    consulted_at?: string | null;
+  }>;
+  identity?: Record<string, string | null | undefined> | null;
+  concept_label?: string | null;
+  recommended_action?: string | null;
+  vinculante_hit?: boolean;
+  coverage_incomplete?: boolean;
+  unavailable_sources?: string[];
+  retry_hint?: string | null;
+  alert_id?: string | null;
+  case_id?: string | null;
   certificate_code?: string | null;
   certificate_issued_at?: string | null;
   created_at: string;

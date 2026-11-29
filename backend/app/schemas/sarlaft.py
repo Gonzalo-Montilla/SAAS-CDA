@@ -189,6 +189,7 @@ class SarlaftManualCheckCreate(BaseModel):
     nationality: str | None = Field(default=None, max_length=120)
     birth_date: str | None = Field(default=None, max_length=20)
     notes: str | None = Field(default=None, max_length=2000)
+    identity_snapshot: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def validate_required_by_subject_type(self):
@@ -203,10 +204,6 @@ class SarlaftManualCheckCreate(BaseModel):
             raise ValueError("El tipo de documento es obligatorio.")
         if not doc_number:
             raise ValueError("El número de documento es obligatorio.")
-        if not email:
-            raise ValueError("El correo es obligatorio para trazabilidad SARLAFT.")
-        if not phone:
-            raise ValueError("El celular/teléfono es obligatorio para trazabilidad SARLAFT.")
         if self.subject_type == "juridica" and doc_type != "NIT":
             raise ValueError("Para persona jurídica el tipo de documento debe ser NIT.")
         return self
@@ -231,11 +228,51 @@ class SarlaftManualCheckResponse(BaseModel):
     notes: str | None = None
     source_labels: list[str] = Field(default_factory=list)
     source_coverage: dict[str, bool] = Field(default_factory=dict)
+    national_sources: dict[str, Any] = Field(default_factory=dict)
+    identity: dict[str, Any] | None = None
+    concept_label: str | None = None
+    recommended_action: str | None = None
+    vinculante_hit: bool = False
+    coverage_incomplete: bool = False
+    unavailable_sources: list[str] = Field(default_factory=list)
+    retry_hint: str | None = None
+    alert_id: UUID | None = None
+    case_id: UUID | None = None
     certificate_code: str | None = None
     certificate_issued_at: datetime | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SarlaftIdentityLookupRequest(BaseModel):
+    subject_type: Literal["natural", "juridica"] = "natural"
+    doc_type: str | None = Field(default=None, max_length=20)
+    doc_number: str = Field(min_length=3, max_length=60)
+
+
+class SarlaftIdentityLookupResponse(BaseModel):
+    encontrado: bool
+    subject_type: str
+    doc_type: str | None = None
+    doc_number: str | None = None
+    full_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    economic_activity: str | None = None
+    legal_representative: str | None = None
+    fecha_nacimiento: str | None = None
+    fecha_expedicion: str | None = None
+    lugar_expedicion: str | None = None
+    lugar_nacimiento: str | None = None
+    matricula: str | None = None
+    camara: str | None = None
+    ciudad: str | None = None
+    estado: str | None = None
+    ciiu: str | None = None
+    tipo_sociedad: str | None = None
+    cached: bool = False
+    fuente: str
 
 
 class SarlaftCertificateVerificationResponse(BaseModel):

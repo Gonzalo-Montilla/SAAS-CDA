@@ -1,12 +1,14 @@
 """
 Endpoints SARLAFT (Sprint 1).
 """
+from collections import defaultdict, deque
 from datetime import datetime
 from decimal import Decimal
 import hashlib
 import html
 import io
 import csv
+import time
 from urllib.parse import quote, urlparse
 from uuid import UUID, uuid4
 
@@ -18,6 +20,8 @@ from app.core.deps import get_db, get_current_user, require_sarlaft_enabled_for_
 from app.core.sucursal_scope import assert_sucursal_in_tenant
 from app.core.config import settings
 from app.integrations.opensanctions import OpenSanctionsError, open_sanctions_match
+from app.integrations.coresoft_http import CoreSoftError, coresoft_enabled
+from app.integrations.coresoft_sarlaft import consultar_cedula, consultar_listas_nacionales, consultar_rues
 from app.models.sarlaft_case import SarlaftCase
 from app.models.sarlaft_case_party import SarlaftCaseParty
 from app.models.sarlaft_audit_log import SarlaftAuditLog
@@ -41,6 +45,8 @@ from app.schemas.sarlaft import (
     SarlaftCaseResponse,
     SarlaftCaseSummaryResponse,
     SarlaftCasePartyResponse,
+    SarlaftIdentityLookupRequest,
+    SarlaftIdentityLookupResponse,
     SarlaftManualCheckCreate,
     SarlaftManualCheckResponse,
     SarlaftProfilePatch,
@@ -54,14 +60,28 @@ from app.schemas.sarlaft import (
     SarlaftSubjectAlertItem,
     SarlaftSubjectDocumentItem,
 )
-from app.utils.archivo_fiscal_pdf import guardar_pdf_archivo_fiscal, leer_pdf_archivo_fiscal
+from app.utils.archivo_fiscal_pdf import guardar_pdf_archivo_fiscal
 from app.utils.sarlaft_certificate_pdf import build_sarlaft_manual_certificate_pdf
 from app.utils.sarlaft_expediente_pdf import build_sarlaft_expediente_template_pdf
 from app.services.sarlaft_audit import log_sarlaft_event
+from app.services.sarlaft_hits import (
+    build_stored_hits,
+    classify_combined_risk,
+    extract_source_urls,
+    identity_from_hits,
+    manual_consult_concept,
+    national_hit_count,
+    national_sources_from_hits,
+    national_unavailable_labels,
+    source_coverage_from_hits,
+)
 from app.services.sarlaft_intercda_async import process_due_intercda_jobs
+from app.services.sarlaft_national_async import process_due_national_jobs
 
 router = APIRouter(dependencies=[Depends(require_sarlaft_enabled_for_tenant)])
 public_router = APIRouter()
+
+_IDENTITY_LOOKUP_HITS: dict[str, deque[float]] = defaultdict(deque)
 
 
 def _ensure_profile(db: Session, tenant_id: UUID) -> SarlaftProfile:
@@ -459,84 +479,118 @@ def _build_pre_ros_text(
     return "\n".join(lines)
 
 
-def _extract_source_urls_from_hits(hits_raw: list[dict] | None) -> list[str]:
-    urls: list[str] = []
-    rows = hits_raw if isinstance(hits_raw, list) else []
-    for hit in rows:
-        if not isinstance(hit, dict):
-            continue
-        props = hit.get("properties")
-        if not isinstance(props, dict):
-            continue
-        source_list = props.get("sourceUrl") or props.get("website")
-        if isinstance(source_list, list):
-            for item in source_list:
-                v = str(item or "").strip()
-                if v:
-                    urls.append(v)
-    return urls
+def _extract_source_urls_from_hits(hits_raw) -> list[str]:
+    return extract_source_urls(hits_raw)
 
 
-def _source_coverage_from_hits(hits_raw: list[dict] | None) -> tuple[list[str], dict[str, bool]]:
-    urls = _extract_source_urls_from_hits(hits_raw)
-    labels: list[str] = ["OpenSanctions (API /match)"]
-    coverage = {
-        "colombia": False,
-        "onu": False,
-        "ofac": False,
-        "europea": False,
-        "otras": False,
+def _source_coverage_from_hits(hits_raw) -> tuple[list[str], dict[str, bool]]:
+    return source_coverage_from_hits(hits_raw)
+
+
+def _public_certificate_verify_url(tenant_slug: str, cert_code: str) -> str:
+    """URL del QR: sitio público (front). Nunca ngrok ni localhost."""
+    front = (settings.FRONTEND_URL or "").strip().rstrip("/")
+    back = (settings.BACKEND_PUBLIC_BASE_URL or "").strip().rstrip("/")
+    if "->" in back:
+        back = back.split("->", 1)[0].strip().rstrip("/")
+
+    def usable(url: str) -> bool:
+        low = (url or "").lower()
+        if not url.startswith(("http://", "https://")):
+            return False
+        if "ngrok" in low:
+            return False
+        host = (urlparse(url).hostname or "").lower()
+        if host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"}:
+            return False
+        if host.endswith(".local"):
+            return False
+        return True
+
+    if usable(front):
+        base = front
+    elif usable(back):
+        base = back
+    else:
+        base = "https://www.cdasoft.com"
+    return f"{base}/sarlaft/verificar/{quote(tenant_slug or '', safe='')}/{quote(cert_code or '', safe='')}"
+
+
+def _rate_limit_identity_lookup(tenant_id: UUID) -> None:
+    now = time.time()
+    window = 60.0
+    max_n = int(settings.SARLAFT_IDENTITY_LOOKUP_MAX_PER_MINUTE or 20)
+    bucket = _IDENTITY_LOOKUP_HITS[str(tenant_id)]
+    while bucket and now - bucket[0] > window:
+        bucket.popleft()
+    if len(bucket) >= max_n:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiadas consultas de identidad. Espera un minuto e inténtalo de nuevo.",
+        )
+    bucket.append(now)
+
+
+def _empty_national_sources(message: str) -> dict:
+    now = datetime.utcnow().isoformat(timespec="seconds")
+    return {
+        key: {
+            "fuente": key,
+            "status": "error_fuente",
+            "hit": False,
+            "mensaje": message,
+            "nombre": None,
+            "consulted_at": now,
+            "cached": False,
+        }
+        for key in ("policia", "procuraduria", "contraloria")
     }
-    colombia_markers = (
-        ".gov.co",
-        ".co/",
-        "colombia",
-        "policia.gov.co",
-        "procuraduria.gov.co",
-        "fiscalia.gov.co",
-        "ramajudicial.gov.co",
-        "supersociedades.gov.co",
-        "dian.gov.co",
-        "rues.org.co",
+
+
+def _manual_check_response(
+    row: SarlaftManualCheck,
+    *,
+    alert_id: UUID | None = None,
+    case_id: UUID | None = None,
+) -> SarlaftManualCheckResponse:
+    source_labels, source_coverage = _source_coverage_from_hits(row.hits_json)
+    national = national_sources_from_hits(row.hits_json)
+    unavailable = national_unavailable_labels(national)
+    has_list_hit = bool(
+        national_hit_count(national)
+        or source_coverage.get("onu")
+        or source_coverage.get("ofac")
+        or source_coverage.get("europea")
     )
-    european_markers = (
-        "europa.eu",
-        "eu sanctions",
-        "european union",
-        "ofsi",
-        "gov.uk",
-        "hmt-sanctions",
-        "fiu.net",
-        "consilium.europa.eu",
+    display_risk = row.risk_level or "verde"
+    if unavailable and not has_list_hit:
+        display_risk = "verde"
+    concept, action, vinc = manual_consult_concept(
+        display_risk,
+        source_coverage,
+        unavailable=unavailable,
     )
-    for raw in urls:
-        low = raw.lower()
-        if any(marker in low for marker in colombia_markers):
-            if "Colombia (fuentes locales/relacionadas)" not in labels:
-                labels.append("Colombia (fuentes locales/relacionadas)")
-            coverage["colombia"] = True
-            continue
-        if ("un.org" in low or "unitednations" in low) and "ONU (United Nations)" not in labels:
-            labels.append("ONU (United Nations)")
-            coverage["onu"] = True
-            continue
-        if "ofac" in low or "treasury.gov" in low:
-            if "OFAC (Sanctions Search)" not in labels:
-                labels.append("OFAC (Sanctions Search)")
-            coverage["ofac"] = True
-            continue
-        if any(marker in low for marker in european_markers):
-            if "Listas europeas (UE/UK)" not in labels:
-                labels.append("Listas europeas (UE/UK)")
-            coverage["europea"] = True
-            continue
-        coverage["otras"] = True
-        host = (urlparse(raw).netloc or "").replace("www.", "").strip()
-        if host:
-            candidate = f"Fuente externa: {host}"
-            if candidate not in labels:
-                labels.append(candidate)
-    return labels, coverage
+    payload = SarlaftManualCheckResponse.model_validate(row).model_dump()
+    payload["risk_level"] = display_risk
+    if display_risk == "verde":
+        payload["alert"] = False
+    payload["source_labels"] = source_labels
+    payload["source_coverage"] = source_coverage
+    payload["national_sources"] = national
+    payload["identity"] = identity_from_hits(row.hits_json)
+    payload["concept_label"] = concept
+    payload["recommended_action"] = action
+    payload["vinculante_hit"] = vinc
+    payload["coverage_incomplete"] = bool(unavailable)
+    payload["unavailable_sources"] = unavailable
+    payload["retry_hint"] = (
+        "Reconsultar en 15–30 minutos, cuando la fuente se restablezca."
+        if unavailable
+        else None
+    )
+    payload["alert_id"] = alert_id if display_risk != "verde" else None
+    payload["case_id"] = case_id if display_risk != "verde" else None
+    return SarlaftManualCheckResponse(**payload)
 
 
 def _batch_job_response(job: SarlaftBatchJob) -> SarlaftBatchJobResponse:
@@ -621,9 +675,7 @@ def _run_batch_job_sync(db: Session, *, job: SarlaftBatchJob, current_user: Usua
             )
             db.add(manual_row)
             db.flush()
-            source_labels, source_coverage = _source_coverage_from_hits(
-                manual_row.hits_json if isinstance(manual_row.hits_json, list) else []
-            )
+            source_labels, source_coverage = _source_coverage_from_hits(manual_row.hits_json)
             row.status = "ok"
             row.risk_level = risk_level
             row.hits_count = len(hits)
@@ -849,6 +901,90 @@ def screening_opensanctions(
     )
 
 
+@router.post("/identity-lookup", response_model=SarlaftIdentityLookupResponse)
+def lookup_sarlaft_identity(
+    payload: SarlaftIdentityLookupRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    if current_user.rol not in {RolEnum.GERENTE, RolEnum.ADMINISTRADOR, RolEnum.OFICIAL_CUMPLIMIENTO}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permisos para consultar identidad SARLAFT.",
+        )
+    _rate_limit_identity_lookup(current_user.tenant_id)
+    if not coresoft_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="La consulta de identidad no está habilitada (CoreSoft).",
+        )
+    try:
+        if payload.subject_type == "juridica":
+            data = consultar_rues(payload.doc_number)
+        else:
+            data = consultar_cedula(payload.doc_number)
+    except CoreSoftError as exc:
+        log_sarlaft_event(
+            db,
+            tenant_id=current_user.tenant_id,
+            actor_user=current_user,
+            action="identity_lookup_failed",
+            entity_type="identity_lookup",
+            entity_id=None,
+            after_json={"error": str(exc), "subject_type": payload.subject_type},
+        )
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+    phone = str(data.get("celular") or data.get("telefono") or "").strip() or None
+    email = str(data.get("email") or "").strip() or None
+    economic = str(data.get("descripcion_ciiu") or data.get("ciiu") or "").strip() or None
+    log_sarlaft_event(
+        db,
+        tenant_id=current_user.tenant_id,
+        actor_user=current_user,
+        action="identity_lookup_ok",
+        entity_type="identity_lookup",
+        entity_id=None,
+        after_json={
+            "subject_type": payload.subject_type,
+            "fuente": data.get("fuente"),
+            "cached": bool(data.get("cached")),
+            "encontrado": True,
+        },
+    )
+    db.commit()
+    return SarlaftIdentityLookupResponse(
+        encontrado=True,
+        subject_type=str(data.get("subject_type") or payload.subject_type),
+        doc_type=str(data.get("doc_type") or payload.doc_type or "").strip() or None,
+        doc_number=str(data.get("doc_number") or payload.doc_number).strip() or None,
+        full_name=str(data.get("full_name") or "").strip() or None,
+        email=email,
+        phone=phone,
+        economic_activity=economic,
+        legal_representative=None,
+        fecha_nacimiento=str(data.get("fecha_nacimiento") or "").strip() or None,
+        fecha_expedicion=str(data.get("fecha_expedicion") or "").strip() or None,
+        lugar_expedicion=str(data.get("lugar_expedicion") or "").strip() or None,
+        lugar_nacimiento=str(data.get("lugar_nacimiento") or "").strip() or None,
+        matricula=str(data.get("matricula") or "").strip() or None,
+        camara=str(data.get("camara") or "").strip() or None,
+        ciudad=str(data.get("ciudad") or data.get("camara") or "").strip() or None,
+        estado=str(data.get("estado") or "").strip() or None,
+        ciiu=str(data.get("descripcion_ciiu") or data.get("ciiu") or "").strip() or None,
+        tipo_sociedad=str(data.get("tipo_sociedad") or "").strip() or None,
+        cached=bool(data.get("cached")),
+        fuente=str(data.get("fuente") or "coresoft"),
+    )
+
+
 @router.post("/manual-checks", response_model=SarlaftManualCheckResponse, status_code=status.HTTP_201_CREATED)
 def create_sarlaft_manual_check(
     payload: SarlaftManualCheckCreate,
@@ -908,6 +1044,43 @@ def create_sarlaft_manual_check(
         ) from exc
 
     max_score = max((h.score or 0.0) for h in hits) if hits else 0.0
+    national_sources = _empty_national_sources("CoreSoft no consultado.")
+    colombia_ok = False
+    national_hits = 0
+    try:
+        national_report = consultar_listas_nacionales(
+            doc_number_norm or "",
+            doc_type=doc_type_norm,
+            subject_type=payload.subject_type,
+        )
+        national_sources = national_report.get("sources") if isinstance(national_report.get("sources"), dict) else national_sources
+        colombia_ok = bool(national_report.get("colombia_coverage"))
+        national_hits = national_hit_count(national_sources)
+    except CoreSoftError as exc:
+        national_sources = _empty_national_sources(str(exc)[:300])
+        colombia_ok = False
+
+    risk_level = classify_combined_risk(os_risk_level=risk_level, national_sources=national_sources)
+    alert = risk_level in {"amarillo", "rojo"}
+    if risk_level == "rojo":
+        max_score = max(max_score, 1.0)
+
+    stored_hits = build_stored_hits(
+        opensanctions=screening.get("results") if isinstance(screening.get("results"), list) else [],
+        national=national_sources,
+        identity={
+            **(payload.identity_snapshot if isinstance(payload.identity_snapshot, dict) else {}),
+            "full_name": payload.full_name.strip(),
+            "doc_type": doc_type_norm or None,
+            "doc_number": doc_number_norm,
+            "email": (payload.email or "").strip().lower() or None,
+            "phone": (payload.phone or "").strip() or None,
+            "birth_date": (payload.birth_date or "").strip()
+            or (payload.identity_snapshot or {}).get("fecha_nacimiento"),
+            "economic_activity": (payload.economic_activity or "").strip() or None,
+            "legal_representative": (payload.legal_representative or "").strip() or None,
+        },
+    )
     row = SarlaftManualCheck(
         tenant_id=current_user.tenant_id,
         created_by_user_id=current_user.id,
@@ -924,8 +1097,8 @@ def create_sarlaft_manual_check(
         risk_level=risk_level,
         risk_score=Decimal(str(round(max_score * 100, 2))),
         alert=bool(alert),
-        hits_count=len(hits),
-        hits_json=screening.get("results"),
+        hits_count=len(hits) + national_hits,
+        hits_json=stored_hits,
         notes=(payload.notes or "").strip() or None,
     )
     db.add(row)
@@ -951,11 +1124,43 @@ def create_sarlaft_manual_check(
             "risk_score": str(row.risk_score),
             "hits_count": row.hits_count,
             "alert": row.alert,
+            "national_hits": national_hits,
+            "colombia_coverage": colombia_ok,
         },
     )
+    alert_id = None
+    case_id = None
     if row.risk_level in {"amarillo", "rojo"}:
         alert_level = "critica" if row.risk_level == "rojo" else "media"
-        log_sarlaft_event(
+        case = SarlaftCase(
+            tenant_id=current_user.tenant_id,
+            sede_id=getattr(current_user, "sucursal_id", None),
+            operacion_ref=f"MAN-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{str(row.id).split('-')[0].upper()}",
+            status="in_review",
+            risk_level=row.risk_level,
+            risk_score=row.risk_score or Decimal("0"),
+            transaction_amount_cop=Decimal("0"),
+            cash_amount_cop=Decimal("0"),
+            payment_method="otro",
+            created_by_user_id=current_user.id,
+        )
+        db.add(case)
+        db.flush()
+        db.add(
+            SarlaftCaseParty(
+                case_id=case.id,
+                tenant_id=current_user.tenant_id,
+                role="cliente",
+                doc_type=(row.doc_type or "CC").strip()[:20],
+                doc_number=(row.doc_number or f"MAN-{str(row.id)[:8]}").strip()[:40],
+                full_name=(row.full_name or "Consulta manual").strip()[:220],
+                email=row.email,
+                phone=row.phone,
+                metadata_json={"source": "consulta_manual", "manual_check_id": str(row.id)},
+            )
+        )
+        case_id = case.id
+        alert_row = log_sarlaft_event(
             db,
             tenant_id=current_user.tenant_id,
             actor_user=current_user,
@@ -972,17 +1177,16 @@ def create_sarlaft_manual_check(
                 "risk_score": str(row.risk_score),
                 "hits_count": row.hits_count,
                 "manual_check_id": str(row.id),
+                "linked_case_id": str(case.id),
                 "subject_type": row.subject_type,
                 "doc_number": row.doc_number,
             },
         )
+        db.flush()
+        alert_id = alert_row.id
     db.commit()
     db.refresh(row)
-    source_labels, source_coverage = _source_coverage_from_hits(row.hits_json if isinstance(row.hits_json, list) else [])
-    payload = SarlaftManualCheckResponse.model_validate(row).model_dump()
-    payload["source_labels"] = source_labels
-    payload["source_coverage"] = source_coverage
-    return SarlaftManualCheckResponse(**payload)
+    return _manual_check_response(row, alert_id=alert_id, case_id=case_id)
 
 
 @router.get("/batch/template.csv")
@@ -1252,6 +1456,30 @@ def process_pending_intercda_signals(
     return {"success": True, "processed": int(processed), "limit": int(limit)}
 
 
+@router.post("/national/process-pending")
+def process_pending_national_screenings(
+    limit: int = Query(default=int(settings.SARLAFT_NATIONAL_ASYNC_BATCH_LIMIT or 100), ge=1, le=2000),
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+):
+    if current_user.rol not in {RolEnum.GERENTE, RolEnum.ADMINISTRADOR, RolEnum.OFICIAL_CUMPLIMIENTO}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permisos para procesar la cola de listas nacionales.",
+        )
+    processed = process_due_national_jobs(db, limit=limit)
+    log_sarlaft_event(
+        db,
+        tenant_id=current_user.tenant_id,
+        actor_user=current_user,
+        action="national_queue_processed_manual",
+        entity_type="national_job",
+        after_json={"processed": int(processed), "limit": int(limit)},
+    )
+    db.commit()
+    return {"success": True, "processed": int(processed), "limit": int(limit)}
+
+
 @router.get("/manual-checks/{manual_check_id}/certificate")
 def download_sarlaft_manual_check_certificate(
     manual_check_id: UUID,
@@ -1275,43 +1503,17 @@ def download_sarlaft_manual_check_certificate(
     if not tenant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant no encontrado.")
 
-    if row.certificate_pdf_relpath:
-        stored = leer_pdf_archivo_fiscal(row.certificate_pdf_relpath)
-        if stored:
-            filename = f"sarlaft_certificado_{(row.certificate_code or str(row.id))}.pdf"
-            return Response(
-                content=stored,
-                media_type="application/pdf",
-                headers={
-                    "Content-Disposition": f'attachment; filename="{filename}"',
-                    "X-Sarlaft-Certificate-Code": row.certificate_code or "",
-                },
-            )
-
     now = datetime.utcnow()
     cert_code = (row.certificate_code or "").strip()
     if not cert_code:
         cert_code = f"SAR-{str(current_user.tenant_id).split('-')[0].upper()}-{now.strftime('%Y%m%d%H%M%S')}-{str(row.id).split('-')[0].upper()}"
         row.certificate_code = cert_code
 
-    base_url = (settings.BACKEND_PUBLIC_BASE_URL or "").strip().rstrip("/")
-    verification_url = (
-        f"{base_url}/sarlaft/verificar/"
-        f"{quote(tenant.slug, safe='')}/{quote(cert_code, safe='')}"
-    )
+    verification_url = _public_certificate_verify_url(tenant.slug, cert_code)
 
-    source_urls: list[str] = []
-    hits_raw = row.hits_json if isinstance(row.hits_json, list) else []
-    for hit in hits_raw:
-        if not isinstance(hit, dict):
-            continue
-        props = hit.get("properties")
-        if isinstance(props, dict):
-            urls = props.get("sourceUrl") or props.get("website")
-            if isinstance(urls, list):
-                for u in urls:
-                    if isinstance(u, str) and u.strip():
-                        source_urls.append(u.strip())
+    source_urls: list[str] = _extract_source_urls_from_hits(row.hits_json)
+    national_sources = national_sources_from_hits(row.hits_json)
+    identity_snapshot = identity_from_hits(row.hits_json)
 
     pdf_buffer = build_sarlaft_manual_certificate_pdf(
         tenant_nombre=tenant.nombre_comercial or tenant.nombre,
@@ -1336,6 +1538,9 @@ def download_sarlaft_manual_check_certificate(
         risk_score=float(row.risk_score or 0),
         hits_count=int(row.hits_count or 0),
         source_urls=source_urls,
+        national_sources=national_sources,
+        identity_snapshot=identity_snapshot,
+        hits_json=row.hits_json,
         performed_by_name=current_user.nombre_completo or current_user.email,
         performed_by_role=str(current_user.rol.value if hasattr(current_user.rol, "value") else current_user.rol),
         notes=row.notes,
@@ -1366,6 +1571,9 @@ def download_sarlaft_manual_check_certificate(
         risk_score=float(row.risk_score or 0),
         hits_count=int(row.hits_count or 0),
         source_urls=source_urls,
+        national_sources=national_sources,
+        identity_snapshot=identity_snapshot,
+        hits_json=row.hits_json,
         performed_by_name=current_user.nombre_completo or current_user.email,
         performed_by_role=str(current_user.rol.value if hasattr(current_user.rol, "value") else current_user.rol),
         pdf_sha256_hex=sha256_hex,
@@ -1437,14 +1645,35 @@ def list_sarlaft_manual_checks(
     if risk_level:
         q = q.filter(SarlaftManualCheck.risk_level == risk_level.strip().lower())
     rows = q.limit(limit).all()
-    out: list[SarlaftManualCheckResponse] = []
-    for r in rows:
-        source_labels, source_coverage = _source_coverage_from_hits(r.hits_json if isinstance(r.hits_json, list) else [])
-        payload = SarlaftManualCheckResponse.model_validate(r).model_dump()
-        payload["source_labels"] = source_labels
-        payload["source_coverage"] = source_coverage
-        out.append(SarlaftManualCheckResponse(**payload))
-    return out
+    links: dict[UUID, tuple[UUID | None, UUID | None]] = {}
+    ids = [r.id for r in rows]
+    if ids:
+        alerts = (
+            db.query(SarlaftAuditLog)
+            .filter(
+                SarlaftAuditLog.tenant_id == current_user.tenant_id,
+                SarlaftAuditLog.action == "internal_alert_generated",
+                SarlaftAuditLog.entity_id.in_(ids),
+            )
+            .order_by(SarlaftAuditLog.created_at.desc())
+            .all()
+        )
+        for alert in alerts:
+            if not alert.entity_id or alert.entity_id in links:
+                continue
+            meta = alert.after_json if isinstance(alert.after_json, dict) else {}
+            linked = None
+            raw = str(meta.get("linked_case_id") or "").strip()
+            if raw:
+                try:
+                    linked = UUID(raw)
+                except ValueError:
+                    linked = None
+            links[alert.entity_id] = (alert.id, linked)
+    return [
+        _manual_check_response(r, alert_id=(links.get(r.id) or (None, None))[0], case_id=(links.get(r.id) or (None, None))[1])
+        for r in rows
+    ]
 
 
 @public_router.get("/manual-checks/certificate/v/{tenant_slug}/{certificate_code}")
@@ -1927,7 +2156,7 @@ def get_sarlaft_subject_expediente(
 
     manual_items = []
     for m in manual_checks:
-        _, source_coverage = _source_coverage_from_hits(m.hits_json if isinstance(m.hits_json, list) else [])
+        _, source_coverage = _source_coverage_from_hits(m.hits_json)
         manual_items.append(
             SarlaftSubjectManualCheckItem(
                 manual_check_id=m.id,

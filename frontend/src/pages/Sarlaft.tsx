@@ -1,6 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { BellRing, RefreshCw, Search, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import {
+  BellRing,
+  Files,
+  FileWarning,
+  FolderOpen,
+  IdCard,
+  LayoutDashboard,
+  RefreshCw,
+  Search,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import Layout from '../components/Layout';
 import { sarlaftApi } from '../api/sarlaft';
 import type {
@@ -26,17 +39,57 @@ function money(v: number): string {
   }).format(v || 0);
 }
 
+function nationalStatusClass(status?: string): string {
+  const s = (status || '').toLowerCase();
+  if (s === 'hit') return 'border border-rose-200 bg-rose-50 text-rose-800';
+  if (s === 'clean') return 'border border-emerald-200 bg-emerald-50 text-emerald-800';
+  if (s === 'omitido') return 'border border-slate-200 bg-slate-50 text-slate-600';
+  if (s === 'error_fuente') return 'border border-sky-200 bg-sky-50 text-sky-800';
+  return 'border border-slate-200 bg-slate-50 text-slate-600';
+}
+
+function nationalStatusLabel(status?: string): string {
+  const s = (status || '').toLowerCase();
+  if (s === 'hit') return 'Coincidencia';
+  if (s === 'clean') return 'Sin coincidencias';
+  if (s === 'omitido') return 'No aplica';
+  if (s === 'error_fuente') return 'No respondió';
+  return 'No consultado';
+}
+
+function conceptPanelClass(risk: string): string {
+  if (risk === 'rojo') return 'border-rose-300 bg-rose-50';
+  if (risk === 'amarillo') return 'border-amber-300 bg-amber-50';
+  return 'border-emerald-300 bg-emerald-50';
+}
+
+function semaphoreCircleClass(risk: string): string {
+  if (risk === 'rojo') return 'bg-rose-600 shadow-rose-200';
+  if (risk === 'amarillo') return 'bg-amber-500 shadow-amber-200';
+  return 'bg-emerald-600 shadow-emerald-200';
+}
+
+function formatLugar(raw?: string | null, ciudad?: string | null): string | null {
+  const val = (raw || '').trim();
+  if (!val) return null;
+  if (/^\d+$/.test(val)) {
+    const city = (ciudad || '').trim();
+    if (city && !/^\d+$/.test(city)) return city;
+    return null;
+  }
+  return val;
+}
+
 type SarlaftSeccion = 'resumen' | 'alertas' | 'casos' | 'consultas' | 'lotes' | 'sirel' | 'expediente' | 'screening';
 
-const SARLAFT_SECCIONES: { id: SarlaftSeccion; label: string; hint: string }[] = [
-  { id: 'resumen', label: 'Resumen', hint: 'Panorama general de alertas, casos y consultas manuales.' },
-  { id: 'expediente', label: 'Expediente sujeto', hint: 'Hoja de vida SARLAFT por documento: casos, alertas, consultas y soportes.' },
-  { id: 'alertas', label: 'Alertas internas', hint: 'Seguimiento del motor interno SARLAFT y severidad por operación.' },
-  { id: 'casos', label: 'Casos', hint: 'Creación, búsqueda y bandeja de casos SARLAFT.' },
-  { id: 'consultas', label: 'Consultas manuales', hint: 'Consultas fuera de recepción con trazabilidad y certificado.' },
-  { id: 'lotes', label: 'Consulta por lotes', hint: 'Carga CSV, ejecución masiva y resultados consolidados SARLAFT.' },
-  { id: 'sirel', label: 'SIREL/UIAF', hint: 'Bandeja de casos para reporte ROS y trazabilidad de radicado SIREL.' },
-  // La pestaña de screening técnico se mantiene fuera del flujo visible para evitar ruido operativo.
+const SARLAFT_SECCIONES: { id: SarlaftSeccion; label: string; hint: string; icon: typeof LayoutDashboard }[] = [
+  { id: 'resumen', label: 'Resumen', hint: 'Panorama de alertas, casos y consultas.', icon: LayoutDashboard },
+  { id: 'expediente', label: 'Expediente', hint: 'Hoja de vida SARLAFT por documento: casos, alertas, consultas y soportes.', icon: IdCard },
+  { id: 'alertas', label: 'Alertas', hint: 'Motor interno y severidad por operación.', icon: BellRing },
+  { id: 'casos', label: 'Casos', hint: 'Bandeja y búsqueda de casos SARLAFT.', icon: FolderOpen },
+  { id: 'consultas', label: 'Consultas', hint: 'Identidad, listas y certificado. Flujo del oficial de cumplimiento.', icon: Search },
+  { id: 'lotes', label: 'Lotes', hint: 'Carga CSV, ejecución masiva y resultado consolidado.', icon: Files },
+  { id: 'sirel', label: 'SIREL', hint: 'Bandeja ROS: pre-reporte, radicado y evidencia.', icon: FileWarning },
 ];
 
 export default function Sarlaft() {
@@ -79,6 +132,8 @@ export default function Sarlaft() {
   const [manualLegalRepresentative, setManualLegalRepresentative] = useState('');
   const [manualNotes, setManualNotes] = useState('');
   const [manualDataset, setManualDataset] = useState<'default' | 'sanctions'>('sanctions');
+  const [identityHint, setIdentityHint] = useState<string | null>(null);
+  const [identitySnapshot, setIdentitySnapshot] = useState<Record<string, string | null | undefined> | null>(null);
   const [screeningDataset, setScreeningDataset] = useState<'default' | 'sanctions'>('sanctions');
   const [caseIdLookup, setCaseIdLookup] = useState('');
   const [screeningCaseId, setScreeningCaseId] = useState('');
@@ -102,6 +157,7 @@ export default function Sarlaft() {
   const [foundCase, setFoundCase] = useState<SarlaftCase | null>(null);
   const [createdManualCheck, setCreatedManualCheck] = useState<SarlaftManualCheck | null>(null);
   const [copiedManualCheckId, setCopiedManualCheckId] = useState<string | null>(null);
+  const [consultWizardStep, setConsultWizardStep] = useState<1 | 2 | 3>(1);
   const [copiedCaseId, setCopiedCaseId] = useState<string | null>(null);
   const [internalAlertLevelFilter, setInternalAlertLevelFilter] = useState<'todas' | 'critica' | 'media' | 'baja'>('todas');
   const [onlyActionableAlerts, setOnlyActionableAlerts] = useState(true);
@@ -462,6 +518,50 @@ export default function Sarlaft() {
     },
   });
 
+  const identityLookupMutation = useMutation({
+    mutationFn: async () =>
+      sarlaftApi.lookupIdentity({
+        subject_type: manualSubjectType,
+        doc_type: manualSubjectType === 'juridica' ? 'NIT' : manualDocType.trim() || 'CC',
+        doc_number:
+          manualSubjectType === 'juridica'
+            ? manualDocNumber.replace(/\D/g, '')
+            : manualDocNumber.trim(),
+      }),
+    onSuccess: (data) => {
+      if (data.full_name) setManualFullName(data.full_name.toUpperCase());
+      if (data.doc_type) setManualDocType(data.doc_type);
+      if (data.doc_number) setManualDocNumber(data.doc_number);
+      if (data.email) setManualEmail(data.email.toLowerCase());
+      if (data.phone) setManualPhone(data.phone);
+      if (data.economic_activity || data.ciiu) setManualEconomicActivity(data.economic_activity || data.ciiu || '');
+      if (data.legal_representative) setManualLegalRepresentative(data.legal_representative);
+      setIdentitySnapshot({
+        full_name: data.full_name,
+        doc_type: data.doc_type,
+        doc_number: data.doc_number,
+        fecha_nacimiento: data.fecha_nacimiento,
+        fecha_expedicion: data.fecha_expedicion,
+        lugar_expedicion: data.lugar_expedicion,
+        lugar_nacimiento: data.lugar_nacimiento,
+        matricula: data.matricula,
+        camara: data.camara,
+        ciudad: data.ciudad,
+        estado: data.estado,
+        ciiu: data.ciiu,
+        tipo_sociedad: data.tipo_sociedad,
+      });
+      setIdentityHint('Identidad encontrada. Revisa la ficha y consulta listas.');
+      setFeedback('Datos de identidad precargados. Confirma y consulta listas.');
+      setConsultWizardStep(2);
+    },
+    onError: (err: any) => {
+      setIdentityHint(null);
+      setIdentitySnapshot(null);
+      setFeedback(err?.response?.data?.detail || 'No se pudo consultar la identidad en CoreSoft.');
+    },
+  });
+
   const manualCheckMutation = useMutation({
     mutationFn: async () =>
       sarlaftApi.createManualCheck({
@@ -477,22 +577,16 @@ export default function Sarlaft() {
         algorithm: 'best',
         limit: 5,
         notes: manualNotes.trim() || null,
+        birth_date: identitySnapshot?.fecha_nacimiento || null,
+        identity_snapshot: identitySnapshot,
       }),
     onSuccess: (data) => {
       setCreatedManualCheck(data);
-      setFeedback(`Consulta manual registrada. Nivel: ${data.risk_level.toUpperCase()}.`);
-      // Limpiar formulario para nueva consulta.
-      setManualSubjectType('natural');
-      setManualDataset('sanctions');
-      setManualFullName('');
-      setManualDocType('CC');
-      setManualDocNumber('');
-      setManualEmail('');
-      setManualPhone('');
-      setManualNotes('');
-      setManualEconomicActivity('');
-      setManualLegalRepresentative('');
+      setConsultWizardStep(3);
+      setFeedback(`Consulta calificada: ${data.concept_label || data.risk_level.toUpperCase()}.`);
       manualChecksQuery.refetch();
+      internalAlertsQuery.refetch();
+      casesQuery.refetch();
     },
     onError: (err: any) => {
       setCreatedManualCheck(null);
@@ -762,18 +856,43 @@ export default function Sarlaft() {
     if (!manualFullName.trim()) return false;
     if (!manualDocType.trim()) return false;
     if (!manualDocNumber.trim()) return false;
-    if (!manualEmail.trim()) return false;
-    if (!manualPhone.trim()) return false;
     if (manualSubjectType === 'juridica' && manualDocType.trim().toUpperCase() !== 'NIT') return false;
     return true;
-  }, [manualFullName, manualDocType, manualDocNumber, manualEmail, manualPhone, manualSubjectType]);
-  const certificadoBadgeClass = useMemo(
-    () => (hasCertificate: boolean) =>
-      hasCertificate
-        ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
-        : 'border border-amber-200 bg-amber-50 text-amber-800',
-    [],
+  }, [manualFullName, manualDocType, manualDocNumber, manualSubjectType]);
+  const resetManualConsult = () => {
+    setCreatedManualCheck(null);
+    setConsultWizardStep(1);
+    setManualSubjectType('natural');
+    setManualDataset('sanctions');
+    setManualFullName('');
+    setManualDocType('CC');
+    setManualDocNumber('');
+    setManualEmail('');
+    setManualPhone('');
+    setManualNotes('');
+    setManualEconomicActivity('');
+    setManualLegalRepresentative('');
+    setIdentityHint(null);
+    setIdentitySnapshot(null);
+  };
+
+  useEffect(() => {
+    if (!certificatePreviewModal) return;
+    if (consultWizardStep !== 3) return;
+    if (createdManualCheck?.id !== certificatePreviewModal.manualCheckId) return;
+    resetManualConsult();
+    setFeedback('Certificado generado. Puede iniciar una nueva consulta.');
+  }, [certificatePreviewModal]);
+
+  const consultIsSospechosa = Boolean(
+    createdManualCheck?.alert_id &&
+      (internalAlertsQuery.data || []).some(
+        (row) =>
+          row.id === createdManualCheck.alert_id &&
+          (row.decision_status === 'sospechosa' || row.operation_classification === 'operacion_sospechosa'),
+      ),
   );
+
   const alertBadgeClass = useMemo(
     () => (level: string) => {
       if (level === 'critica' || level === 'alta') return 'border border-rose-200 bg-rose-50 text-rose-800';
@@ -973,23 +1092,26 @@ export default function Sarlaft() {
   return (
     <Layout title="SARLAFT">
       <div className="space-y-6">
-        <div className="sticky top-0 z-10 section-card">
-          <div className="flex flex-col gap-2 border-b border-slate-100 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+        <section className="module-hero">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div>
-              <p className="module-hero-title mb-1 text-xl sm:text-2xl">SARLAFT</p>
+              <p className="module-hero-title">
+                <Shield className="h-7 w-7 text-primary-600" />
+                SARLAFT
+              </p>
               <p className="module-hero-subtitle">
-                Monitoreo interno: <strong>Siempre activo</strong>
+                Debida diligencia de contraparte. El motor interno está siempre activo; la API externa es opcional.
               </p>
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                className="btn-corporate-muted order-1 shrink-0 px-3 py-1 text-xs"
+                className="btn-corporate-muted px-3 py-1.5 text-xs"
                 onClick={() => setManualModalOpen(true)}
               >
                 Manual de uso
               </button>
-              <div className="order-2 inline-flex shrink-0 items-center gap-2 rounded-md border border-slate-200 bg-white px-2 py-1">
+              <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
                 <span className="whitespace-nowrap text-xs font-medium text-slate-600">API externa</span>
                 <button
                   type="button"
@@ -1010,15 +1132,14 @@ export default function Sarlaft() {
                     }`}
                   />
                 </button>
-                <span className="min-w-[56px] text-right text-xs font-semibold text-slate-700">
+                <span className="min-w-[52px] text-right text-xs font-semibold text-slate-700">
                   {(profileQuery.data?.mode || 'manual') === 'api' ? 'Activa' : 'Inactiva'}
                 </span>
               </div>
-              <div className="order-3 flex w-full items-center gap-2 border-t border-slate-200/80 pt-2 sm:w-auto sm:border-t-0 sm:pt-0">
-                <div className="hidden h-5 w-px bg-slate-200 md:block" />
+              <div className="inline-flex items-center gap-2">
                 <span className="text-xs font-medium text-slate-600">Sede</span>
                 <select
-                  className="input-corporate h-8 min-w-0 flex-1 px-2 py-1 text-xs sm:min-w-[170px] sm:max-w-[230px] sm:flex-none"
+                  className="input-corporate h-9 min-w-0 px-2 py-1 text-xs sm:min-w-[170px]"
                   value={sarlaftSedeFilter}
                   onChange={(e) => setSarlaftSedeFilter(e.target.value)}
                 >
@@ -1032,13 +1153,13 @@ export default function Sarlaft() {
               </div>
             </div>
           </div>
-          <div
-            className="flex overflow-x-auto gap-2 px-2 py-2 sm:px-3"
-            role="tablist"
-            aria-label="Secciones del panel SARLAFT"
-          >
+        </section>
+
+        <section className="module-tabs">
+          <div className="flex overflow-x-auto gap-2" role="tablist" aria-label="Secciones del panel SARLAFT">
             {SARLAFT_SECCIONES.map((s) => {
               const active = sarlaftSeccion === s.id;
+              const TabIcon = s.icon;
               return (
                 <button
                   key={s.id}
@@ -1046,74 +1167,66 @@ export default function Sarlaft() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setSarlaftSeccion(s.id)}
-                  className={`module-tab min-w-[6.5rem] shrink-0 sm:min-w-0 ${
-                    active ? 'module-tab-active' : ''
-                  }`}
+                  className={`module-tab inline-flex items-center gap-2 ${active ? 'module-tab-active' : ''}`}
                 >
-                  <span className="inline-flex items-center gap-1.5">
-                    {s.label}
-                    {s.id === 'lotes' && lotesConErrores > 0 && (
-                      <span className="inline-flex min-w-[18px] items-center justify-center rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
-                        {lotesConErrores}
-                      </span>
-                    )}
-                  </span>
+                  <TabIcon className="h-4 w-4" />
+                  {s.label}
+                  {s.id === 'lotes' && lotesConErrores > 0 && (
+                    <span className="inline-flex min-w-[18px] items-center justify-center rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                      {lotesConErrores}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
-          <p className="border-t border-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-500 sm:px-4">{seccionHint}</p>
-        </div>
+        </section>
+        <p className="-mt-4 text-xs leading-relaxed text-slate-500">{seccionHint}</p>
 
-        {feedback && <p className="text-sm text-slate-700">{feedback}</p>}
+        {feedback && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700">
+            {feedback}
+          </div>
+        )}
 
         {sarlaftSeccion === 'resumen' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5">
-              <div className="section-card p-4">
-                <p className="text-xs text-slate-500">Alertas internas</p>
-                <p className="mt-1 text-2xl font-semibold text-slate-900">{resumenKpi.alertasInternas}</p>
-              </div>
-              <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 shadow-sm">
-                <p className="text-xs text-rose-700">Alertas críticas</p>
-                <p className="mt-1 text-2xl font-semibold text-rose-800">{resumenKpi.alertasCriticas}</p>
-              </div>
-              <div className="section-card p-4">
-                <p className="text-xs text-slate-500">Casos SARLAFT</p>
-                <p className="mt-1 text-2xl font-semibold text-slate-900">{resumenKpi.casosRegistrados}</p>
-              </div>
-              <div className="section-card p-4">
-                <p className="text-xs text-slate-500">Consultas manuales</p>
-                <p className="mt-1 text-2xl font-semibold text-slate-900">{resumenKpi.consultasManuales}</p>
-              </div>
-              <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-4 shadow-sm">
-                <p className="text-xs text-indigo-700">SIREL pendientes</p>
-                <p className="mt-1 text-2xl font-semibold text-indigo-800">{resumenKpi.sirelPendientes}</p>
-              </div>
-            </div>
-            <div className="section-card p-5">
-              <h3 className="text-base font-semibold text-slate-900">Atajos rápidos</h3>
-              <p className="mt-1 text-xs text-slate-500">Navega por pestañas para evitar una pantalla extensa y mantener foco operativo.</p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <button className="btn-corporate-muted px-3 py-1.5 text-xs" onClick={() => setSarlaftSeccion('alertas')}>
-                  Ver alertas internas
-                </button>
-                <button className="btn-corporate-muted px-3 py-1.5 text-xs" onClick={() => setSarlaftSeccion('casos')}>
-                  Gestionar casos
-                </button>
-                <button className="btn-corporate-muted px-3 py-1.5 text-xs" onClick={() => setSarlaftSeccion('consultas')}>
-                  Registrar consulta manual
-                </button>
-                <button className="btn-corporate-muted px-3 py-1.5 text-xs" onClick={() => setSarlaftSeccion('lotes')}>
-                  Ejecutar consulta por lotes
-                </button>
-                <button className="btn-corporate-muted px-3 py-1.5 text-xs" onClick={() => setSarlaftSeccion('sirel')}>
-                  Gestionar reporte SIREL
-                </button>
-                <button className="btn-corporate-muted px-3 py-1.5 text-xs" onClick={() => setSarlaftSeccion('screening')}>
-                  Ejecutar screening
-                </button>
-              </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+              <button type="button" className="kpi-card text-left" onClick={() => setSarlaftSeccion('alertas')}>
+                <p className="kpi-label flex items-center gap-1.5">
+                  <BellRing className="h-3.5 w-3.5 text-primary-600" />
+                  Alertas internas
+                </p>
+                <p className="kpi-value">{resumenKpi.alertasInternas}</p>
+              </button>
+              <button type="button" className="kpi-card text-left border-rose-200 bg-rose-50/80" onClick={() => setSarlaftSeccion('alertas')}>
+                <p className="kpi-label flex items-center gap-1.5 text-rose-700">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Críticas
+                </p>
+                <p className="kpi-value text-rose-800">{resumenKpi.alertasCriticas}</p>
+              </button>
+              <button type="button" className="kpi-card text-left" onClick={() => setSarlaftSeccion('casos')}>
+                <p className="kpi-label flex items-center gap-1.5">
+                  <FolderOpen className="h-3.5 w-3.5 text-primary-600" />
+                  Casos
+                </p>
+                <p className="kpi-value">{resumenKpi.casosRegistrados}</p>
+              </button>
+              <button type="button" className="kpi-card text-left" onClick={() => setSarlaftSeccion('consultas')}>
+                <p className="kpi-label flex items-center gap-1.5">
+                  <Search className="h-3.5 w-3.5 text-primary-600" />
+                  Consultas
+                </p>
+                <p className="kpi-value">{resumenKpi.consultasManuales}</p>
+              </button>
+              <button type="button" className="kpi-card text-left border-indigo-200 bg-indigo-50/80" onClick={() => setSarlaftSeccion('sirel')}>
+                <p className="kpi-label flex items-center gap-1.5 text-indigo-700">
+                  <FileWarning className="h-3.5 w-3.5" />
+                  SIREL pendientes
+                </p>
+                <p className="kpi-value text-indigo-800">{resumenKpi.sirelPendientes}</p>
+              </button>
             </div>
           </div>
         )}
@@ -1185,136 +1298,431 @@ export default function Sarlaft() {
 
         {sarlaftSeccion === 'consultas' && (
         <div className="section-card p-5">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
-              <Search className="h-5 w-5" />
+          <div className="flex flex-col gap-3 mb-4 md:flex-row md:items-center md:justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-700">
+                <Search className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">Consulta de listas</h3>
+                <p className="text-xs text-slate-500">
+                  Identidad, listas y certificado. Este flujo es del oficial de cumplimiento.
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">Consulta manual (fuera de recepción)</h3>
-              <p className="text-xs text-slate-500">
-                Para terceros fuera del flujo de recepción, con campos según tipo de sujeto.
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <select
-              className="input-corporate"
-              value={manualSubjectType}
-              onChange={(e) => setManualSubjectType(e.target.value as 'natural' | 'juridica')}
-            >
-              <option value="natural">Persona natural</option>
-              <option value="juridica">Persona jurídica</option>
-            </select>
-            <select
-              className="input-corporate"
-              value={manualDataset}
-              onChange={(e) => setManualDataset(e.target.value as 'default' | 'sanctions')}
-            >
-              <option value="sanctions">sanctions (fuerte)</option>
-              <option value="default">default (comun)</option>
-            </select>
-            <input
-              className="input-corporate md:col-span-1"
-              placeholder={manualSubjectType === 'juridica' ? 'Razón social *' : 'Nombre completo *'}
-              value={manualFullName}
-              onChange={(e) => setManualFullName(e.target.value.toUpperCase())}
-            />
-            {manualSubjectType === 'juridica' ? (
-              <input className="input-corporate" value="NIT" disabled />
-            ) : (
-              <select className="input-corporate" value={manualDocType} onChange={(e) => setManualDocType(e.target.value)}>
-                <option value="CC">CC</option>
-                <option value="CE">CE</option>
-                <option value="PA">PA</option>
-                <option value="TI">TI</option>
-              </select>
-            )}
-            <input
-              className="input-corporate"
-              placeholder={manualSubjectType === 'juridica' ? 'NIT *' : 'Número de documento *'}
-              value={manualDocNumber}
-              onChange={(e) => setManualDocNumber(e.target.value)}
-            />
-            <input
-              className="input-corporate"
-              placeholder="Correo *"
-              value={manualEmail}
-              onChange={(e) => setManualEmail(e.target.value.toLowerCase())}
-            />
-            <input className="input-corporate" placeholder="Celular / Teléfono *" value={manualPhone} onChange={(e) => setManualPhone(e.target.value)} />
-            <input
-              className="input-corporate md:col-span-1"
-              placeholder="Notas internas (opcional)"
-              value={manualNotes}
-              onChange={(e) => setManualNotes(e.target.value)}
-            />
-            {manualSubjectType === 'juridica' && (
-              <>
-                <input
-                  className="input-corporate md:col-span-2"
-                  placeholder="Actividad económica (opcional)"
-                  value={manualEconomicActivity}
-                  onChange={(e) => setManualEconomicActivity(e.target.value)}
-                />
-                <input
-                  className="input-corporate md:col-span-1"
-                  placeholder="Representante legal (opcional)"
-                  value={manualLegalRepresentative}
-                  onChange={(e) => setManualLegalRepresentative(e.target.value)}
-                />
-              </>
+            {consultWizardStep !== 1 && (
+              <button type="button" className="btn-corporate-muted px-3 py-1.5 text-xs" onClick={resetManualConsult}>
+                Nueva consulta
+              </button>
             )}
           </div>
-          {!manualFormValid && (
-            <p className="mt-2 text-xs text-amber-700">
-              Completa tipo, nombre/razón social, documento, correo y celular para registrar la consulta.
-            </p>
-          )}
-          <div className="mt-4 flex justify-end">
-            <button
-              className="btn-corporate-primary px-4"
-              disabled={manualCheckMutation.isLoading || !manualFormValid}
-              onClick={() => manualCheckMutation.mutate()}
-            >
-              {manualCheckMutation.isLoading ? 'Registrando...' : 'Registrar consulta manual'}
-            </button>
-          </div>
-          {createdManualCheck && (
-            <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-indigo-700">
-                    Consulta registrada
-                  </p>
-                  <p className="text-xs text-slate-600">Código de consulta (trazabilidad SARLAFT)</p>
-                  <p className="mt-1 break-all font-mono text-sm font-semibold text-indigo-950 md:text-base">
-                    {createdManualCheck.id}
-                  </p>
-                  <button
-                    className="mt-2 inline-flex items-center rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
-                    onClick={async () => {
-                      const ok = await copyTextToClipboard(createdManualCheck.id);
-                      if (ok) {
-                        setCopiedManualCheckId(createdManualCheck.id);
-                        setFeedback('ID de consulta copiado al portapapeles.');
-                        window.setTimeout(() => {
-                          setCopiedManualCheckId((prev) => (prev === createdManualCheck.id ? null : prev));
-                        }, 1500);
-                      } else {
-                        setFeedback('No fue posible copiar el ID. Cópialo manualmente.');
+          <ol className="mb-5 grid grid-cols-3 gap-2">
+            {[
+              { n: 1 as const, label: 'Identidad' },
+              { n: 2 as const, label: 'Confirmar' },
+              { n: 3 as const, label: 'Resultado' },
+            ].map((step) => (
+              <li
+                key={step.n}
+                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold ${
+                  consultWizardStep === step.n
+                    ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                    : consultWizardStep > step.n
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-slate-200 bg-white text-slate-500'
+                }`}
+              >
+                <span
+                  className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold ${
+                    consultWizardStep === step.n
+                      ? 'bg-white/15 text-white'
+                      : consultWizardStep > step.n
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {step.n}
+                </span>
+                {step.label}
+              </li>
+            ))}
+          </ol>
+
+          {consultWizardStep === 1 && (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <select
+                  className="input-corporate"
+                  value={manualSubjectType}
+                  onChange={(e) => {
+                    const next = e.target.value as 'natural' | 'juridica';
+                    setManualSubjectType(next);
+                    setManualDocType(next === 'juridica' ? 'NIT' : next === 'natural' && manualDocType === 'NIT' ? 'CC' : manualDocType);
+                    setIdentityHint(null);
+                    setIdentitySnapshot(null);
+                  }}
+                >
+                  <option value="natural">Persona natural</option>
+                  <option value="juridica">Persona jurídica</option>
+                </select>
+                {manualSubjectType === 'juridica' ? (
+                  <input className="input-corporate" value="NIT" disabled />
+                ) : (
+                  <select className="input-corporate" value={manualDocType} onChange={(e) => setManualDocType(e.target.value)}>
+                    <option value="CC">CC</option>
+                    <option value="CE">CE</option>
+                    <option value="PA">PA</option>
+                    <option value="TI">TI</option>
+                  </select>
+                )}
+                <div className="flex gap-2">
+                  <input
+                    className="input-corporate flex-1"
+                    placeholder={manualSubjectType === 'juridica' ? 'NIT sin dígito de verificación *' : 'Número de cédula *'}
+                    value={manualDocNumber}
+                    onChange={(e) => setManualDocNumber(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && manualDocNumber.trim().length >= 3 && !identityLookupMutation.isLoading) {
+                        e.preventDefault();
+                        identityLookupMutation.mutate();
                       }
                     }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-corporate-muted whitespace-nowrap px-3"
+                    disabled={identityLookupMutation.isLoading || manualDocNumber.trim().length < 3}
+                    onClick={() => identityLookupMutation.mutate()}
                   >
-                    {copiedManualCheckId === createdManualCheck.id ? 'Copiado' : 'Copiar ID'}
+                    {identityLookupMutation.isLoading ? 'Consultando...' : 'Buscar identidad'}
                   </button>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${riskBadgeClass(createdManualCheck.risk_level)}`}>
-                    {createdManualCheck.risk_level.toUpperCase()}
-                  </span>
-                  <span className="text-xs font-medium text-slate-700">Hits: {createdManualCheck.hits_count}</span>
+                <input
+                  className="input-corporate md:col-span-3"
+                  placeholder={manualSubjectType === 'juridica' ? 'Razón social *' : 'Nombre completo *'}
+                  value={manualFullName}
+                  onChange={(e) => setManualFullName(e.target.value.toUpperCase())}
+                />
+              </div>
+              <p className="mt-2 text-xs text-slate-500">
+                Busca primero la ficha. Si no aparece, escribe el nombre y continúa: igual se consultan las listas.
+              </p>
+              <div className="mt-4 flex justify-end">
+                <button
+                  type="button"
+                  className="btn-corporate-primary px-4"
+                  disabled={!manualFormValid}
+                  onClick={() => setConsultWizardStep(2)}
+                >
+                  Continuar
+                </button>
+              </div>
+            </>
+          )}
+
+          {consultWizardStep === 2 && (
+            <>
+              {identitySnapshot ? (
+                <div className="rounded-xl border border-primary-200 bg-primary-50/70 px-4 py-3">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-primary-800">Ficha de identidad</p>
+                  <div className="mt-2 grid grid-cols-1 gap-1.5 text-xs text-slate-700 md:grid-cols-2">
+                    {identitySnapshot.full_name && <p><span className="font-semibold">Nombre:</span> {identitySnapshot.full_name}</p>}
+                    {identitySnapshot.doc_number && (
+                      <p><span className="font-semibold">Documento:</span> {(identitySnapshot.doc_type || '')} {identitySnapshot.doc_number}</p>
+                    )}
+                    {identitySnapshot.fecha_nacimiento && <p><span className="font-semibold">Nacimiento:</span> {identitySnapshot.fecha_nacimiento}</p>}
+                    {(identitySnapshot.fecha_expedicion || formatLugar(identitySnapshot.lugar_expedicion, identitySnapshot.ciudad)) && (
+                      <p>
+                        <span className="font-semibold">Expedición cédula:</span>{' '}
+                        {[identitySnapshot.fecha_expedicion, formatLugar(identitySnapshot.lugar_expedicion, identitySnapshot.ciudad)].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+                    {formatLugar(identitySnapshot.lugar_nacimiento, identitySnapshot.ciudad) && (
+                      <p>
+                        <span className="font-semibold">Lugar nacimiento:</span>{' '}
+                        {formatLugar(identitySnapshot.lugar_nacimiento, identitySnapshot.ciudad)}
+                      </p>
+                    )}
+                    {identitySnapshot.matricula && <p><span className="font-semibold">Matrícula RUES:</span> {identitySnapshot.matricula}</p>}
+                    {identitySnapshot.camara && (
+                      <p><span className="font-semibold">Cámara:</span> {identitySnapshot.camara}</p>
+                    )}
+                    {identitySnapshot.ciudad && !/^\d+$/.test(identitySnapshot.ciudad.trim()) && (
+                      <p><span className="font-semibold">Ciudad:</span> {identitySnapshot.ciudad}</p>
+                    )}
+                    {identitySnapshot.estado && <p><span className="font-semibold">Estado:</span> {identitySnapshot.estado}</p>}
+                    {identitySnapshot.tipo_sociedad && <p><span className="font-semibold">Tipo sociedad:</span> {identitySnapshot.tipo_sociedad}</p>}
+                    {identitySnapshot.ciiu && <p className="md:col-span-2"><span className="font-semibold">CIIU:</span> {identitySnapshot.ciiu}</p>}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                  Sin ficha automática. Se consultará con <span className="font-semibold">{manualFullName}</span>
+                  {' '}· {manualDocType} {manualDocNumber}.
+                </div>
+              )}
+              {identityHint && <p className="mt-2 text-xs text-emerald-700">{identityHint}</p>}
+              <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
+                <input
+                  className="input-corporate"
+                  placeholder="Correo (opcional)"
+                  value={manualEmail}
+                  onChange={(e) => setManualEmail(e.target.value.toLowerCase())}
+                />
+                <input className="input-corporate" placeholder="Celular / Teléfono (opcional)" value={manualPhone} onChange={(e) => setManualPhone(e.target.value)} />
+                <input
+                  className="input-corporate"
+                  placeholder="Notas internas (opcional)"
+                  value={manualNotes}
+                  onChange={(e) => setManualNotes(e.target.value)}
+                />
+                {manualSubjectType === 'juridica' && (
+                  <>
+                    <input
+                      className="input-corporate md:col-span-2"
+                      placeholder="Actividad económica (opcional)"
+                      value={manualEconomicActivity}
+                      onChange={(e) => setManualEconomicActivity(e.target.value)}
+                    />
+                    <input
+                      className="input-corporate"
+                      placeholder="Representante legal (opcional)"
+                      value={manualLegalRepresentative}
+                      onChange={(e) => setManualLegalRepresentative(e.target.value)}
+                    />
+                  </>
+                )}
+              </div>
+              {!manualFormValid && (
+                <p className="mt-2 text-xs text-amber-700">
+                  Completa tipo, nombre/razón social y documento para calificar.
+                </p>
+              )}
+              <div className="mt-4 flex justify-between gap-2">
+                <button type="button" className="btn-corporate-muted px-4" onClick={() => setConsultWizardStep(1)}>
+                  Volver
+                </button>
+                <button
+                  className="btn-corporate-primary px-4"
+                  disabled={manualCheckMutation.isLoading || !manualFormValid}
+                  onClick={() => manualCheckMutation.mutate()}
+                >
+                  {manualCheckMutation.isLoading ? 'Consultando listas...' : 'Consultar listas y calificar'}
+                </button>
+              </div>
+            </>
+          )}
+
+          {consultWizardStep === 3 && createdManualCheck && (
+            <div className={`rounded-2xl border-2 p-5 md:p-6 ${conceptPanelClass(createdManualCheck.risk_level)}`}>
+              {(() => {
+                const ident = identitySnapshot || createdManualCheck.identity || null;
+                const canDdi = Boolean(
+                  createdManualCheck.alert_id
+                  && createdManualCheck.case_id
+                  && !consultIsSospechosa
+                  && createdManualCheck.risk_level !== 'verde',
+                );
+                const certBusy = previewCertificateMutation.isLoading || previewingCertificateId === createdManualCheck.id;
+                const osRows: Array<{ label: string; hit: boolean; detail: string }> = [
+                  {
+                    label: 'ONU (sanciones)',
+                    hit: Boolean(createdManualCheck.source_coverage?.onu),
+                    detail: createdManualCheck.source_coverage?.onu
+                      ? 'Coincidencia en listas de sanciones de la ONU. Valorar ROS inmediato a SIREL.'
+                      : 'Sin coincidencia en listas de sanciones de la ONU.',
+                  },
+                  {
+                    label: 'OFAC (Clinton)',
+                    hit: Boolean(createdManualCheck.source_coverage?.ofac),
+                    detail: createdManualCheck.source_coverage?.ofac
+                      ? 'Coincidencia en lista OFAC (Clinton). Valorar ROS inmediato a SIREL.'
+                      : 'Sin coincidencia en lista OFAC (Clinton).',
+                  },
+                  {
+                    label: 'Listas europeas',
+                    hit: Boolean(createdManualCheck.source_coverage?.europea),
+                    detail: createdManualCheck.source_coverage?.europea
+                      ? 'Coincidencia en listas UE/UK.'
+                      : 'Sin coincidencia en listas de la Unión Europea / Reino Unido.',
+                  },
+                ];
+                return (
+                  <>
+              <div className="flex flex-col items-center gap-4 text-center md:flex-row md:items-start md:text-left">
+                <div className={`flex h-24 w-24 shrink-0 items-center justify-center rounded-full text-white shadow-lg ${semaphoreCircleClass(createdManualCheck.risk_level)}`}>
+                  <span className="text-lg font-black tracking-wide">{createdManualCheck.risk_level.toUpperCase()}</span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-600">Concepto de consulta</p>
+                  <p className="mt-1 text-2xl font-black text-slate-900 md:text-3xl">
+                    {createdManualCheck.concept_label || createdManualCheck.risk_level.toUpperCase()}
+                  </p>
+                  <p className="mt-2 text-sm leading-relaxed text-slate-700">{createdManualCheck.recommended_action}</p>
+                  {createdManualCheck.coverage_incomplete && (
+                    <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5 text-left text-sm text-sky-950">
+                      <p className="font-semibold">Consulta incompleta — no es un hallazgo</p>
+                      <p className="mt-0.5 text-sky-900">
+                        {(createdManualCheck.unavailable_sources || []).join(', ') || 'Una fuente'} no respondió.
+                        El sujeto no baja de calificación por eso.
+                      </p>
+                      <p className="mt-1 text-xs text-sky-800">
+                        {createdManualCheck.retry_hint || 'Reconsultar en 15–30 minutos, cuando la fuente se restablezca.'}
+                      </p>
+                    </div>
+                  )}
+                  <p className="mt-3 text-sm font-semibold text-slate-800">
+                    {createdManualCheck.full_name}
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    {(createdManualCheck.doc_type || 'CC')} {createdManualCheck.doc_number || ''}
+                    {createdManualCheck.subject_type === 'juridica' ? ' · Persona jurídica' : ' · Persona natural'}
+                  </p>
                 </div>
               </div>
+
+              {ident && (
+                <div className="mt-4 rounded-xl border border-white/80 bg-white/80 px-4 py-3 text-left text-xs text-slate-700">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Identidad consultada</p>
+                  <div className="mt-2 grid grid-cols-1 gap-1.5 md:grid-cols-2">
+                    {(ident.full_name || createdManualCheck.full_name) && (
+                      <p><span className="font-semibold">Nombre:</span> {ident.full_name || createdManualCheck.full_name}</p>
+                    )}
+                    {(ident.doc_number || createdManualCheck.doc_number) && (
+                      <p>
+                        <span className="font-semibold">Documento:</span>{' '}
+                        {(ident.doc_type || createdManualCheck.doc_type || '')} {ident.doc_number || createdManualCheck.doc_number}
+                      </p>
+                    )}
+                    {(ident.fecha_nacimiento || ident.birth_date) && (
+                      <p><span className="font-semibold">Nacimiento:</span> {ident.fecha_nacimiento || ident.birth_date}</p>
+                    )}
+                    {(ident.fecha_expedicion || formatLugar(ident.lugar_expedicion, ident.ciudad)) && (
+                      <p>
+                        <span className="font-semibold">Expedición:</span>{' '}
+                        {[ident.fecha_expedicion, formatLugar(ident.lugar_expedicion, ident.ciudad)].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+                    {ident.matricula && <p><span className="font-semibold">Matrícula RUES:</span> {ident.matricula}</p>}
+                    {ident.ciiu && <p><span className="font-semibold">CIIU:</span> {ident.ciiu}</p>}
+                    {ident.estado && <p><span className="font-semibold">Estado:</span> {ident.estado}</p>}
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-4 overflow-x-auto rounded-xl border border-white/90 bg-white">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="text-xs uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Fuente</th>
+                      <th className="px-4 py-2.5">Resultado</th>
+                      <th className="px-4 py-2.5">Detalle</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {([
+                      ['policia', 'Policía Nacional (antecedentes)'],
+                      ['procuraduria', 'Procuraduría (antecedentes)'],
+                      ['contraloria', 'Contraloría (boletín de responsables)'],
+                    ] as const)
+                      .filter(([key]) => (createdManualCheck.national_sources?.[key]?.status || '') !== 'omitido')
+                      .map(([key, label]) => {
+                      const src = createdManualCheck.national_sources?.[key];
+                      return (
+                        <tr key={key} className="border-t border-slate-100">
+                          <td className="px-4 py-2.5 font-medium text-slate-800">{label}</td>
+                          <td className="px-4 py-2.5">
+                            <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${nationalStatusClass(src?.status)}`}>
+                              {nationalStatusLabel(src?.status)}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-600">{src?.mensaje || src?.nombre || '—'}</td>
+                        </tr>
+                      );
+                    })}
+                    {osRows.map((row) => (
+                      <tr key={row.label} className="border-t border-slate-100">
+                        <td className="px-4 py-2.5 font-medium text-slate-800">{row.label}</td>
+                        <td className="px-4 py-2.5">
+                          <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            row.hit
+                              ? 'border border-rose-200 bg-rose-50 text-rose-800'
+                              : 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                          }`}>
+                            {row.hit ? 'Coincidencia' : 'Sin coincidencias'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-600">{row.detail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                {consultIsSospechosa ? (
+                  <button
+                    type="button"
+                    className="btn-corporate-primary px-4 py-2 text-sm"
+                    onClick={() => setSarlaftSeccion('sirel')}
+                  >
+                    Ir a SIREL
+                  </button>
+                ) : canDdi ? (
+                  <button
+                    type="button"
+                    className="btn-corporate-primary px-4 py-2 text-sm"
+                    onClick={() => setDecisionModal({ alertId: createdManualCheck.alert_id as string })}
+                  >
+                    Abrir DDI
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-corporate-primary px-4 py-2 text-sm"
+                    disabled={certBusy}
+                    onClick={() => previewCertificateMutation.mutate(createdManualCheck.id)}
+                  >
+                    {certBusy ? 'Abriendo...' : 'Emitir certificado'}
+                  </button>
+                )}
+                {(consultIsSospechosa || canDdi) && (
+                  <button
+                    type="button"
+                    className="btn-corporate-muted px-4 py-2 text-sm"
+                    disabled={certBusy}
+                    onClick={() => previewCertificateMutation.mutate(createdManualCheck.id)}
+                  >
+                    {certBusy ? 'Abriendo...' : 'Emitir certificado'}
+                  </button>
+                )}
+                {createdManualCheck.coverage_incomplete && (
+                  <button type="button" className="btn-corporate-muted px-4 py-2 text-sm" onClick={resetManualConsult}>
+                    Reconsultar más tarde
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="sm:ml-auto inline-flex items-center rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  onClick={async () => {
+                    const ok = await copyTextToClipboard(createdManualCheck.id);
+                    if (ok) {
+                      setCopiedManualCheckId(createdManualCheck.id);
+                      setFeedback('ID de consulta copiado al portapapeles.');
+                      window.setTimeout(() => {
+                        setCopiedManualCheckId((prev) => (prev === createdManualCheck.id ? null : prev));
+                      }, 1500);
+                    } else {
+                      setFeedback('No fue posible copiar el ID. Cópialo manualmente.');
+                    }
+                  }}
+                >
+                  {copiedManualCheckId === createdManualCheck.id ? 'Copiado' : 'Copiar ID'}
+                </button>
+              </div>
+                  </>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1398,7 +1806,15 @@ export default function Sarlaft() {
         {sarlaftSeccion === 'casos' && (
         <>
         <div className="section-card p-5">
-          <h3 className="text-base font-semibold text-slate-900 mb-3">Consultar caso por ID</h3>
+          <div className="mb-3 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-700">
+              <FolderOpen className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">Consultar caso por ID</h3>
+              <p className="text-xs text-slate-500">Busca un expediente ya creado para ver detalle y continuar DDI.</p>
+            </div>
+          </div>
           <div className="flex gap-2">
             <input className="input-corporate flex-1" placeholder="UUID del caso SARLAFT" value={caseIdLookup} onChange={(e) => setCaseIdLookup(e.target.value)} />
             <button
@@ -1503,7 +1919,15 @@ export default function Sarlaft() {
         {sarlaftSeccion === 'expediente' && (
         <>
         <div className="section-card p-5">
-          <h3 className="text-base font-semibold text-slate-900 mb-3">Expediente SARLAFT por documento</h3>
+          <div className="mb-3 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-700">
+              <IdCard className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">Expediente SARLAFT por documento</h3>
+              <p className="text-xs text-slate-500">Casos, alertas, consultas y soportes del mismo sujeto.</p>
+            </div>
+          </div>
           <div className="grid gap-2 md:grid-cols-[170px_minmax(0,1fr)_auto]">
             <select
               className="input-corporate"
@@ -2029,7 +2453,11 @@ export default function Sarlaft() {
         {sarlaftSeccion === 'sirel' && (
         <div className="section-card p-5">
           <div className="mb-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
+                <FileWarning className="h-5 w-5" />
+              </div>
+              <div>
               <h3 className="text-base font-semibold text-slate-900">Bandeja SIREL/UIAF (ROS)</h3>
               <p className="text-xs text-slate-500">
                 Casos sospechosos para radicar en portal SIREL. El sistema genera pre-ROS y guarda evidencia de envío.
@@ -2037,6 +2465,7 @@ export default function Sarlaft() {
               <p className="mt-1 text-[11px] text-slate-500">
                 Flujo recomendado: copiar/descargar pre-ROS {'->'} radicar en SIREL {'->'} registrar radicado y URL de evidencia.
               </p>
+            </div>
             </div>
             <div className="flex gap-2">
               <select
@@ -2380,112 +2809,99 @@ export default function Sarlaft() {
           {sarlaftSeccion === 'consultas' && (
           <>
           <h3 className="text-base font-semibold text-slate-900 mb-3">
-            Consultas manuales SARLAFT (últimas 20)
+            Historial reciente
           </h3>
           <div className="table-shell">
             <table className="table-enterprise">
               <thead className="text-left text-slate-500">
                 <tr>
-                  <th className="py-2 pr-3">Tipo</th>
-                  <th className="py-2 pr-3">Nombre</th>
+                  <th className="py-2 pr-3">Sujeto</th>
                   <th className="py-2 pr-3">Documento</th>
-                  <th className="py-2 pr-3">Dataset</th>
-                  <th className="py-2 pr-3">Cobertura fuentes</th>
-                  <th className="py-2 pr-3">Riesgo</th>
-                  <th className="py-2 pr-3">Hits</th>
-                  <th className="py-2 pr-3">Estado cert.</th>
-                  <th className="py-2 pr-3">Certificado</th>
+                  <th className="py-2 pr-3">Concepto</th>
                   <th className="py-2 pr-3">Fecha</th>
+                  <th className="py-2 pr-3">Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {(manualChecksQuery.data || []).map((row) => (
-                  (() => {
-                    const hasCertificate = Boolean((row.certificate_code || '').trim() || row.certificate_issued_at);
-                    return (
-                  <tr key={row.id} className="border-t border-slate-100">
-                    <td className="py-2 pr-3 text-slate-700 capitalize">{row.subject_type}</td>
-                    <td className="py-2 pr-3 font-medium text-slate-900">{row.full_name}</td>
+                {(manualChecksQuery.data || []).slice(0, 20).map((row) => {
+                  const hasCertificate = Boolean((row.certificate_code || '').trim() || row.certificate_issued_at);
+                  const rowSospechosa = Boolean(
+                    row.alert_id &&
+                      (internalAlertsQuery.data || []).some(
+                        (alert) =>
+                          alert.id === row.alert_id &&
+                          (alert.decision_status === 'sospechosa' || alert.operation_classification === 'operacion_sospechosa'),
+                      ),
+                  );
+                  return (
+                  <tr
+                    key={row.id}
+                    className="border-t border-slate-100 cursor-pointer hover:bg-slate-50"
+                    onClick={() => {
+                      setCreatedManualCheck(row);
+                      setConsultWizardStep(3);
+                      setIdentitySnapshot(row.identity || null);
+                    }}
+                  >
+                    <td className="py-2 pr-3">
+                      <p className="font-medium text-slate-900">{row.full_name}</p>
+                      <p className="text-[11px] capitalize text-slate-500">{row.subject_type === 'juridica' ? 'Persona jurídica' : 'Persona natural'}</p>
+                    </td>
                     <td className="py-2 pr-3 text-slate-700">
                       {(row.doc_type || '—') + (row.doc_number ? ` ${row.doc_number}` : '')}
                     </td>
-                    <td className="py-2 pr-3 text-slate-700">{row.dataset}</td>
                     <td className="py-2 pr-3">
-                      <div className="min-w-[260px] rounded-lg border border-slate-200 bg-gradient-to-r from-slate-50 to-white px-2 py-1.5">
-                        {(() => {
-                          type CoverageKey = 'colombia' | 'ofac' | 'onu' | 'europea';
-                          const badges: Array<{ key: CoverageKey; label: string; on: boolean; activeClass: string }> = [
-                            { key: 'colombia', label: 'Colombia', on: Boolean(row.source_coverage?.colombia), activeClass: 'border border-emerald-200 bg-emerald-50 text-emerald-800' },
-                            { key: 'ofac', label: 'OFAC', on: Boolean(row.source_coverage?.ofac), activeClass: 'border border-emerald-200 bg-emerald-50 text-emerald-800' },
-                            { key: 'onu', label: 'ONU', on: Boolean(row.source_coverage?.onu), activeClass: 'border border-emerald-200 bg-emerald-50 text-emerald-800' },
-                            { key: 'europea', label: 'Unión Europea', on: Boolean(row.source_coverage?.europea), activeClass: 'border border-indigo-200 bg-indigo-50 text-indigo-800' },
-                          ];
-                          const priority: Record<CoverageKey, number> = { colombia: 0, ofac: 1, onu: 2, europea: 3 };
-                          const sortedBadges = badges.sort((a, b) => {
-                            if (a.on !== b.on) return a.on ? -1 : 1;
-                            return priority[a.key] - priority[b.key];
-                          });
-                          const positiveCount = sortedBadges.filter((b) => b.on).length;
-                          return (
-                            <>
-                              <div className="mb-1 flex items-center justify-between">
-                                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Listas</span>
-                                <span className="rounded-full border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                                  {positiveCount}/4
-                                </span>
-                              </div>
-                              <div className="flex flex-wrap gap-1">
-                                {sortedBadges.map((badge) => (
-                                  <span
-                                    key={badge.key}
-                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                      badge.on ? badge.activeClass : 'border border-slate-200 bg-slate-50 text-slate-600'
-                                    }`}
-                                  >
-                                    <span className={`h-1.5 w-1.5 rounded-full ${badge.on ? 'bg-current' : 'bg-slate-400'}`} />
-                                    <span>{badge.label}</span>
-                                    <span className="opacity-80">{badge.on ? 'Sí' : 'No'}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            </>
-                          );
-                        })()}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${riskBadgeClass(row.risk_level)}`}>
+                          {row.risk_level.toUpperCase()}
+                        </span>
+                        <span className="text-xs font-medium text-slate-700">{row.concept_label || '—'}</span>
+                        {row.coverage_incomplete && (
+                          <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                            Incompleta
+                          </span>
+                        )}
                       </div>
                     </td>
-                    <td className="py-2 pr-3">
-                      <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${riskBadgeClass(row.risk_level)}`}>
-                        {row.risk_level.toUpperCase()}
-                      </span>
-                    </td>
-                    <td className="py-2 pr-3 text-slate-700">{row.hits_count}</td>
-                    <td className="py-2 pr-3">
-                      <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${certificadoBadgeClass(hasCertificate)}`}>
-                        {hasCertificate ? 'Generado' : 'Pendiente'}
-                      </span>
-                    </td>
-                    <td className="py-2 pr-3">
-                      <button
-                        className="btn-corporate-muted px-3 py-1 text-xs"
-                        disabled={previewCertificateMutation.isLoading || previewingCertificateId === row.id}
-                        onClick={() => previewCertificateMutation.mutate(row.id)}
-                      >
-                        {previewingCertificateId === row.id
-                          ? 'Abriendo...'
-                          : hasCertificate
-                            ? 'Previsualizar PDF'
-                            : 'Generar y previsualizar'}
-                      </button>
-                    </td>
                     <td className="py-2 pr-3 text-slate-500">{formatDateTimeShort(row.created_at)}</td>
+                    <td className="py-2 pr-3" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          className="btn-corporate-muted px-2 py-1 text-[11px]"
+                          disabled={previewCertificateMutation.isLoading || previewingCertificateId === row.id}
+                          onClick={() => previewCertificateMutation.mutate(row.id)}
+                        >
+                          {previewingCertificateId === row.id
+                            ? 'Abriendo...'
+                            : hasCertificate
+                              ? 'Certificado'
+                              : 'Emitir certificado'}
+                        </button>
+                        {row.alert_id && row.case_id && !rowSospechosa && (
+                          <button
+                            className="btn-corporate-muted px-2 py-1 text-[11px]"
+                            onClick={() => setDecisionModal({ alertId: row.alert_id as string })}
+                          >
+                            DDI
+                          </button>
+                        )}
+                        {rowSospechosa && (
+                          <button
+                            className="btn-corporate-muted px-2 py-1 text-[11px]"
+                            onClick={() => setSarlaftSeccion('sirel')}
+                          >
+                            SIREL
+                          </button>
+                        )}
+                      </div>
+                    </td>
                   </tr>
-                    );
-                  })()
-                ))}
+                  );
+                })}
                 {!manualChecksQuery.isLoading && (manualChecksQuery.data || []).length === 0 && (
                   <tr>
-                    <td className="py-3 text-slate-500" colSpan={10}>
-                      Sin consultas manuales registradas aún.
+                    <td className="py-3 text-slate-500" colSpan={5}>
+                      Sin consultas registradas aún.
                     </td>
                   </tr>
                 )}
