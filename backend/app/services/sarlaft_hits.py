@@ -35,6 +35,218 @@ def identity_from_hits(hits_json: Any) -> dict[str, Any] | None:
     return raw if isinstance(raw, dict) else None
 
 
+def score_as_percent(score: Any) -> float | None:
+    """OpenSanctions suele venir 0–1; el caso guarda 0–100. El oficial ve porcentaje."""
+    try:
+        val = float(score)
+    except (TypeError, ValueError):
+        return None
+    if val <= 1.0001:
+        return round(val * 100.0, 2)
+    return round(val, 2)
+
+
+def score_as_unit(score: Any) -> float:
+    """Normaliza score OS a 0–1."""
+    pct = score_as_percent(score)
+    if pct is None:
+        return 0.0
+    return round(pct / 100.0, 4)
+
+
+def normalize_identifier(raw: str | None) -> str:
+    compact = (raw or "").upper()
+    for ch in (" ", ".", "-", "_", "/", "\\"):
+        compact = compact.replace(ch, "")
+    return compact
+
+
+_HIT_ID_PROP_KEYS = (
+    "idNumber",
+    "passportNumber",
+    "taxNumber",
+    "registrationNumber",
+    "nationalId",
+    "fiscalId",
+    "vatCode",
+    "innCode",
+    "ogrnCode",
+)
+
+
+def hit_identifier_values(hit: dict[str, Any] | None) -> set[str]:
+    if not isinstance(hit, dict):
+        return set()
+    props = hit.get("properties") if isinstance(hit.get("properties"), dict) else {}
+    out: set[str] = set()
+    for key in _HIT_ID_PROP_KEYS:
+        raw = props.get(key) if isinstance(props, dict) else None
+        values = raw if isinstance(raw, list) else ([raw] if raw is not None else [])
+        for item in values:
+            norm = normalize_identifier(str(item) if item is not None else "")
+            if norm:
+                out.add(norm)
+    return out
+
+
+def identifiers_overlap(hit: dict[str, Any] | None, consulted_doc: str | None) -> bool:
+    """True si la lista trae el mismo documento que consultamos."""
+    wanted = normalize_identifier(usable_doc_number(consulted_doc))
+    if not wanted:
+        return False
+    ids = hit_identifier_values(hit)
+    if wanted in ids:
+        return True
+    if len(wanted) < 5:
+        return False
+    for item in ids:
+        if len(item) >= 5 and (wanted in item or item in wanted):
+            return True
+    return False
+
+
+def opensanctions_precision_decision(
+    hits: list[dict] | None,
+    consulted_doc: str | None,
+    *,
+    name_threshold: float = 0.75,
+    auto_red_threshold: float = 0.95,
+) -> dict[str, Any]:
+    """Alerta OS solo con documento coincidente o nombre casi exacto (homónimo no abre DDI)."""
+    rows = [row for row in (hits or []) if isinstance(row, dict)]
+    max_score = 0.0
+    id_match = False
+    for hit in rows:
+        score = score_as_unit(hit.get("score"))
+        if score > max_score:
+            max_score = score
+        if identifiers_overlap(hit, consulted_doc):
+            id_match = True
+    auto_red = max(float(auto_red_threshold or 0.95), float(name_threshold or 0.75))
+    if id_match:
+        risk_level = "rojo" if max_score >= auto_red else "amarillo"
+        return {
+            "should_alert": True,
+            "reason": "documento_coincide",
+            "risk_level": risk_level,
+            "max_score": max_score,
+            "id_match": True,
+        }
+    if max_score >= auto_red:
+        return {
+            "should_alert": True,
+            "reason": "nombre_casi_exacto",
+            "risk_level": "rojo",
+            "max_score": max_score,
+            "id_match": False,
+        }
+    reason = "homonimo_sin_documento" if max_score >= float(name_threshold or 0.75) else "sin_coincidencia_relevante"
+    return {
+        "should_alert": False,
+        "reason": reason,
+        "risk_level": "verde",
+        "max_score": max_score,
+        "id_match": False,
+    }
+
+
+def _first_prop(props: dict[str, Any] | None, *keys: str) -> str | None:
+    if not isinstance(props, dict):
+        return None
+    for key in keys:
+        raw = props.get(key)
+        if isinstance(raw, list):
+            for item in raw:
+                val = str(item or "").strip()
+                if val:
+                    return val
+        elif raw is not None:
+            val = str(raw).strip()
+            if val:
+                return val
+    return None
+
+
+def _join_prop(props: dict[str, Any] | None, *keys: str, limit: int = 3) -> str | None:
+    if not isinstance(props, dict):
+        return None
+    found: list[str] = []
+    seen: set[str] = set()
+    for key in keys:
+        raw = props.get(key)
+        values = raw if isinstance(raw, list) else ([raw] if raw is not None else [])
+        for item in values:
+            val = str(item or "").strip()
+            if not val or val.lower() in seen:
+                continue
+            seen.add(val.lower())
+            found.append(val)
+            if len(found) >= limit:
+                return " · ".join(found)
+    return " · ".join(found) if found else None
+
+
+def list_match_summaries(
+    hits_json: Any,
+    *,
+    pagador: bool = False,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Nombres que trajo la lista, para que el oficial compare vs el consultado."""
+    os_hits = opensanctions_results_from_hits(hits_json)
+    if pagador and isinstance(hits_json, dict):
+        raw_pag = hits_json.get("opensanctions_pagador")
+        if isinstance(raw_pag, list) and raw_pag:
+            os_hits = [row for row in raw_pag if isinstance(row, dict)]
+    rows: list[dict[str, Any]] = []
+    for hit in os_hits:
+        caption = str(hit.get("caption") or "").strip()
+        if not caption:
+            continue
+        props = hit.get("properties") if isinstance(hit.get("properties"), dict) else {}
+        datasets = hit.get("datasets")
+        dataset_label = None
+        if isinstance(datasets, list):
+            labels = [str(x).strip() for x in datasets if str(x).strip()]
+            if labels:
+                dataset_label = ", ".join(labels[:3])
+        rows.append(
+            {
+                "caption": caption[:220],
+                "score_percent": score_as_percent(hit.get("score")),
+                "schema": str(hit.get("schema") or "").strip() or None,
+                "datasets": dataset_label,
+                "birth_date": _first_prop(props, "birthDate", "birth_date", "incorporationDate"),
+                "identifiers": _join_prop(props, "idNumber", "passportNumber", "taxNumber", "registrationNumber"),
+                "source": "Listas internacionales",
+            }
+        )
+    rows.sort(key=lambda item: float(item.get("score_percent") or 0), reverse=True)
+
+    national = national_sources_from_hits(hits_json)
+    if pagador and isinstance(hits_json, dict):
+        raw_nat = hits_json.get("national_pagador")
+        if isinstance(raw_nat, dict):
+            national = {str(k): v for k, v in raw_nat.items() if isinstance(v, dict)}
+    for key, label in NATIONAL_LIST_META:
+        item = national.get(key)
+        if not isinstance(item, dict) or not bool(item.get("hit")):
+            continue
+        caption = str(item.get("nombre") or item.get("mensaje") or label).strip() or label
+        rows.append(
+            {
+                "caption": caption[:220],
+                "score_percent": None,
+                "schema": None,
+                "datasets": label,
+                "birth_date": None,
+                "identifiers": None,
+                "source": label,
+            }
+        )
+    return rows[:limit]
+
+
 def extract_source_urls(hits_json: Any) -> list[str]:
     urls: list[str] = []
     for hit in opensanctions_results_from_hits(hits_json):
@@ -252,12 +464,20 @@ def build_stored_hits(
     opensanctions: list[dict] | None,
     national: dict[str, dict] | None = None,
     identity: dict[str, Any] | None = None,
+    precision: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    os_rows = opensanctions if isinstance(opensanctions, list) else []
+    ident = identity if isinstance(identity, dict) else None
+    prec = precision if isinstance(precision, dict) else None
+    if prec is None:
+        doc = str((ident or {}).get("doc_number") or "").strip() or None
+        prec = opensanctions_precision_decision(os_rows, doc)
     return {
         "schema_version": 2,
-        "opensanctions": opensanctions if isinstance(opensanctions, list) else [],
+        "opensanctions": os_rows,
         "national": national if isinstance(national, dict) else {},
-        "identity": identity if isinstance(identity, dict) else None,
+        "identity": ident,
+        "opensanctions_precision": prec,
     }
 
 

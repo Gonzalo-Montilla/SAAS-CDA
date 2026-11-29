@@ -7,13 +7,16 @@ from app.services.sarlaft_hits import (
     classify_combined_risk,
     colombia_coverage_from_national,
     consulted_list_rows,
+    list_match_summaries,
     manual_consult_concept,
+    opensanctions_precision_decision,
     national_hit_count,
     national_status_label,
     national_unavailable_labels,
     resolve_batch_subject_type,
     risk_from_engine_alerts,
     risk_from_national_sources,
+    score_as_percent,
     source_coverage_from_hits,
     subject_type_from_doc,
     upgrade_risk_level,
@@ -306,6 +309,84 @@ def test_nit_en_lote_gana_sobre_tipo_natural():
     rows, err = parse_sarlaft_batch_csv(raw)
     assert err is None
     assert rows[0]["subject_type"] == "juridica"
+
+
+def test_list_match_summaries_homonimo_os_score_0_1():
+    stored = build_stored_hits(
+        opensanctions=[
+            {
+                "caption": "Óscar Páez Garcia",
+                "schema": "Person",
+                "score": 0.7766,
+                "properties": {"birthDate": ["1965"], "idNumber": ["123"]},
+            },
+            {"caption": "OSCAR ANTONIO PAIZ CRUZ", "schema": "Person", "score": 0.7203},
+        ],
+        identity={"full_name": "OSCAR PAZ", "doc_type": "CC", "doc_number": "1062302003"},
+    )
+    matches = list_match_summaries(stored)
+    assert matches[0]["caption"] == "Óscar Páez Garcia"
+    assert matches[0]["score_percent"] == 77.66
+    assert matches[0]["birth_date"] == "1965"
+    assert matches[0]["identifiers"] == "123"
+    assert matches[1]["caption"] == "OSCAR ANTONIO PAIZ CRUZ"
+    assert matches[1]["score_percent"] == 72.03
+
+
+def test_list_match_summaries_score_ya_en_porcentaje():
+    stored = build_stored_hits(
+        opensanctions=[{"caption": "Jose Antonio Ibarra Godinez", "schema": "Person", "score": 89.84}],
+    )
+    matches = list_match_summaries(stored)
+    assert len(matches) == 1
+    assert matches[0]["score_percent"] == 89.84
+    assert score_as_percent(1) == 100.0
+
+
+def test_list_match_summaries_pagador_y_nacional():
+    stored = build_stored_hits(
+        opensanctions=[{"caption": "Cliente Lista", "score": 0.4}],
+        national={"policia": {"status": "hit", "hit": True, "nombre": "JUAN PEREZ"}},
+    )
+    stored["opensanctions_pagador"] = [{"caption": "Pagador Sancionado", "score": 0.91, "schema": "Person"}]
+    pagador = list_match_summaries(stored, pagador=True)
+    assert pagador[0]["caption"] == "Pagador Sancionado"
+    assert pagador[0]["score_percent"] == 91.0
+    cliente = list_match_summaries(stored)
+    assert cliente[0]["caption"] == "Cliente Lista"
+    assert any(row["caption"] == "JUAN PEREZ" for row in cliente)
+
+
+def test_precision_os_homonimo_sin_documento_no_alerta():
+    oscar = [
+        {"caption": "Óscar Páez Garcia", "score": 0.7766, "properties": {"idNumber": ["999"]}},
+    ]
+    d = opensanctions_precision_decision(oscar, "1062302003", name_threshold=0.75, auto_red_threshold=0.95)
+    assert d["should_alert"] is False
+    assert d["risk_level"] == "verde"
+    assert d["reason"] == "homonimo_sin_documento"
+
+    ibarra = [{"caption": "Jose Antonio Ibarra Godinez", "score": 0.8984, "properties": {}}]
+    d2 = opensanctions_precision_decision(ibarra, "10756027", name_threshold=0.75, auto_red_threshold=0.95)
+    assert d2["should_alert"] is False
+    assert d2["risk_level"] == "verde"
+
+
+def test_precision_os_documento_coincide_alerta_aunque_score_bajo():
+    hits = [{"caption": "Alguien", "score": 0.62, "properties": {"idNumber": ["1.075.602-7"]}}]
+    d = opensanctions_precision_decision(hits, "10756027", name_threshold=0.75, auto_red_threshold=0.95)
+    assert d["should_alert"] is True
+    assert d["id_match"] is True
+    assert d["risk_level"] == "amarillo"
+    assert d["reason"] == "documento_coincide"
+
+
+def test_precision_os_nombre_casi_exacto_sin_id_es_rojo():
+    hits = [{"caption": "Misma Persona", "score": 0.97, "properties": {}}]
+    d = opensanctions_precision_decision(hits, "12345678", name_threshold=0.75, auto_red_threshold=0.95)
+    assert d["should_alert"] is True
+    assert d["risk_level"] == "rojo"
+    assert d["reason"] == "nombre_casi_exacto"
 
 
 def test_lugar_nacimiento_codigo_coresoft_usa_ciudad():

@@ -89,6 +89,7 @@ from app.models.sarlaft_national_job import SarlaftNationalJob
 from app.services.sarlaft_hits import (
     build_stored_hits,
     cash_amount_for_sarlaft,
+    opensanctions_precision_decision,
     risk_from_engine_alerts,
     subject_type_from_doc,
     upgrade_risk_level,
@@ -2506,12 +2507,14 @@ def _upsert_sarlaft_en_cobro(
         raw_results = screening.get("results") if isinstance(screening, dict) else []
         raw_results = raw_results if isinstance(raw_results, list) else []
         hits_count, max_score = _map_sarlaft_hits_count(raw_results, threshold)
-        risk_level, status_case = _classify_sarlaft_recepcion(
-            dataset,
-            max_score=max_score,
-            threshold=threshold,
+        os_decision = opensanctions_precision_decision(
+            raw_results,
+            party.doc_number,
+            name_threshold=threshold,
             auto_red_threshold=auto_red_threshold,
         )
+        risk_level = str(os_decision.get("risk_level") or "verde")
+        status_case = "in_review" if os_decision.get("should_alert") else "open"
         case.risk_level = upgrade_risk_level(case.risk_level, risk_level)
         case.risk_score = Decimal(str(round(max_score * 100, 2)))
         if case.risk_level == "rojo":
@@ -2520,7 +2523,7 @@ def _upsert_sarlaft_en_cobro(
             case.status = "in_review"
         elif status_case:
             case.status = status_case
-        os_hit = int(hits_count or 0) > 0 or risk_level in {"amarillo", "rojo"}
+        os_hit = bool(os_decision.get("should_alert"))
 
         log_sarlaft_event(
             db,
@@ -2538,6 +2541,8 @@ def _upsert_sarlaft_en_cobro(
                 "risk_score_pct": float(case.risk_score),
                 "alert_threshold": threshold,
                 "auto_red_threshold": auto_red_threshold,
+                "precision_reason": os_decision.get("reason"),
+                "precision_alert": bool(os_decision.get("should_alert")),
                 "subject_type": subject_type,
             },
         )
@@ -2671,26 +2676,31 @@ def _upsert_sarlaft_en_cobro(
             pag_raw = pag_screening.get("results") if isinstance(pag_screening, dict) else []
             pag_raw = pag_raw if isinstance(pag_raw, list) else []
             pag_hits, pag_score = _map_sarlaft_hits_count(pag_raw, threshold)
-            pag_risk, _pag_status = _classify_sarlaft_recepcion(
-                dataset,
-                max_score=pag_score,
-                threshold=threshold,
+            pag_decision = opensanctions_precision_decision(
+                pag_raw,
+                pagador_party.doc_number,
+                name_threshold=threshold,
                 auto_red_threshold=auto_red_threshold,
             )
+            pag_risk = str(pag_decision.get("risk_level") or "verde")
             case.risk_level = upgrade_risk_level(case.risk_level, pag_risk)
+            if linked_manual_check_id:
+                pag_check = (
+                    db.query(SarlaftManualCheck)
+                    .filter(SarlaftManualCheck.id == linked_manual_check_id)
+                    .first()
+                )
+                if pag_check:
+                    stored_pag = dict(pag_check.hits_json) if isinstance(pag_check.hits_json, dict) else {}
+                    stored_pag["opensanctions_pagador"] = pag_raw
+                    pag_check.hits_json = stored_pag
+                    if pag_risk in {"amarillo", "rojo"}:
+                        pag_check.risk_level = case.risk_level
+                        pag_check.alert = True
             if pag_risk in {"amarillo", "rojo"}:
                 case.status = "in_review"
                 alerts_generated += 1
                 alert_messages.append("hit_open_sanctions_pagador")
-                if linked_manual_check_id:
-                    pag_check = (
-                        db.query(SarlaftManualCheck)
-                        .filter(SarlaftManualCheck.id == linked_manual_check_id)
-                        .first()
-                    )
-                    if pag_check:
-                        pag_check.risk_level = case.risk_level
-                        pag_check.alert = True
                 if not _recent_rule_exists(
                     db,
                     tenant_id=current_user.tenant_id,

@@ -203,6 +203,18 @@ export interface SarlaftCaseSummary {
   cliente_doc_number?: string | null;
   cliente_full_name?: string | null;
   created_at: string;
+  list_match_caption?: string | null;
+  list_match_score_percent?: number | null;
+}
+
+export interface SarlaftListMatch {
+  caption: string;
+  score_percent?: number | null;
+  schema?: string | null;
+  datasets?: string | null;
+  birth_date?: string | null;
+  identifiers?: string | null;
+  source?: string | null;
 }
 
 export interface SarlaftManualCheck {
@@ -251,6 +263,7 @@ export interface SarlaftManualCheck {
   certificate_code?: string | null;
   certificate_issued_at?: string | null;
   created_at: string;
+  list_matches?: SarlaftListMatch[];
 }
 
 export interface SarlaftInternalAlert {
@@ -271,6 +284,11 @@ export interface SarlaftInternalAlert {
   decision_notes?: string | null;
   reviewed_at?: string | null;
   created_at: string;
+  consulted_full_name?: string | null;
+  consulted_doc_type?: string | null;
+  consulted_doc_number?: string | null;
+  consulted_role?: string | null;
+  list_matches?: SarlaftListMatch[];
 }
 
 export interface SarlaftSirelQueueItem {
@@ -416,6 +434,7 @@ export interface SarlaftBatchRow {
   alert_id?: string | null;
   ddi_status?: 'none' | 'open' | 'justificada' | 'sospechosa' | string | null;
   created_at: string;
+  list_matches?: SarlaftListMatch[];
 }
 
 export interface SaaSTenantUserSummary {

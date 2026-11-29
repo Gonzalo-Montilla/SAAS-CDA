@@ -23,6 +23,7 @@ import type {
   SarlaftCase,
   SarlaftCasePartyInput,
   SarlaftInternalAlert,
+  SarlaftListMatch,
   SarlaftManualCheck,
   SarlaftSirelQueueItem,
   SarlaftSubjectExpediente,
@@ -96,6 +97,112 @@ function formatLugar(raw?: string | null, ciudad?: string | null): string | null
     return null;
   }
   return val;
+}
+
+type DecisionModalState = {
+  alertId: string;
+  consulted_full_name?: string | null;
+  consulted_doc_type?: string | null;
+  consulted_doc_number?: string | null;
+  consulted_role?: string | null;
+  list_matches?: SarlaftListMatch[];
+  reason?: string | null;
+  rule_code?: string | null;
+  operacion_ref?: string | null;
+  payment_method?: string | null;
+};
+
+function matchSchemaLabel(schema?: string | null): string | null {
+  const raw = (schema || '').trim().toLowerCase();
+  if (raw === 'person') return 'Persona';
+  if (raw === 'company' || raw === 'legalentity' || raw === 'organization') return 'Empresa';
+  return schema || null;
+}
+
+function consultedRoleLabel(role?: string | null): string {
+  const raw = (role || '').trim().toLowerCase();
+  if (raw === 'pagador') return 'Pagador';
+  return 'Cliente';
+}
+
+function SarlaftMatchComparePanel({
+  consultedName,
+  consultedDocType,
+  consultedDocNumber,
+  consultedRole,
+  matches,
+  informational,
+}: {
+  consultedName?: string | null;
+  consultedDocType?: string | null;
+  consultedDocNumber?: string | null;
+  consultedRole?: string | null;
+  matches?: SarlaftListMatch[] | null;
+  informational?: boolean;
+}) {
+  const name = (consultedName || '').trim();
+  const rows = matches || [];
+  if (!name && rows.length === 0) return null;
+  const boxClass = informational
+    ? 'rounded-xl border border-slate-200 bg-slate-50 px-4 py-3'
+    : 'rounded-xl border border-amber-200 bg-amber-50 px-4 py-3';
+  const kickerClass = informational
+    ? 'text-[11px] font-semibold uppercase tracking-wide text-slate-600'
+    : 'text-[11px] font-semibold uppercase tracking-wide text-amber-800';
+  const bodyClass = informational ? 'mt-1 text-xs text-slate-700' : 'mt-1 text-xs text-amber-950';
+  return (
+    <div className={boxClass}>
+      <p className={kickerClass}>
+        {informational ? 'Nombre parecido en listas' : 'Compare si es la misma persona'}
+      </p>
+      <p className={bodyClass}>
+        {informational
+          ? 'El documento no coincidió. No se abre DDI automática. Si el oficial confirma que es la misma persona, consúltelo de nuevo y documente.'
+          : 'Un nombre parecido no basta. Si no coinciden apellido, documento u otros datos, suele ser homónimo: cierre como justificada y déjelo escrito. Si es la misma persona: sospechosa / SIREL.'}
+      </p>
+      <div className="mt-3 grid gap-3 md:grid-cols-2">
+        <div className="rounded-lg border border-white bg-white px-3 py-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            Consultamos · {consultedRoleLabel(consultedRole)}
+          </p>
+          <p className="mt-1 text-sm font-semibold text-slate-900">{name || 'Sin nombre en el caso'}</p>
+          <p className="text-xs text-slate-600">
+            {`${consultedDocType || ''} ${consultedDocNumber || ''}`.trim() || 'Sin documento'}
+          </p>
+        </div>
+        <div className="rounded-lg border border-white bg-white px-3 py-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">La lista trajo</p>
+          {rows.length === 0 ? (
+            <p className="mt-1 text-sm text-slate-600">Sin nombres de coincidencia para mostrar.</p>
+          ) : (
+            <ul className="mt-1 space-y-2">
+              {rows.map((hit, idx) => (
+                <li key={`${hit.caption}-${idx}`}>
+                  <p className="text-sm font-semibold text-slate-900">{hit.caption}</p>
+                  <p className="text-xs text-slate-600">
+                    {[
+                      matchSchemaLabel(hit.schema),
+                      typeof hit.score_percent === 'number' ? `${hit.score_percent.toFixed(2)}%` : null,
+                      hit.source,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                  {(hit.birth_date || hit.identifiers) && (
+                    <p className="text-[11px] text-slate-500">
+                      {[hit.birth_date ? `Nac. ${hit.birth_date}` : null, hit.identifiers]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 const SARLAFT_PAGE_SIZES = [10, 20, 50] as const;
@@ -277,9 +384,7 @@ export default function Sarlaft() {
   const [sarlaftSeccion, setSarlaftSeccion] = useState<SarlaftSeccion>('resumen');
   const [caseDetailModalOpen, setCaseDetailModalOpen] = useState(false);
   const [contingenciaOpen, setContingenciaOpen] = useState(false);
-  const [decisionModal, setDecisionModal] = useState<{
-    alertId: string;
-  } | null>(null);
+  const [decisionModal, setDecisionModal] = useState<DecisionModalState | null>(null);
   const [decisionNotes, setDecisionNotes] = useState('');
   const [decisionFundsSource, setDecisionFundsSource] = useState('');
   const [decisionEconomicSupport, setDecisionEconomicSupport] = useState('');
@@ -571,6 +676,10 @@ export default function Sarlaft() {
     setDecisionOfficialConclusion('');
     setDecisionFollowUpRequired(false);
     setDecisionFollowUpDate('');
+  };
+  const openDecisionModal = (next: DecisionModalState): void => {
+    closeDecisionModal();
+    setDecisionModal(next);
   };
   const closeSirelModal = (): void => {
     setSirelModal(null);
@@ -1185,6 +1294,11 @@ export default function Sarlaft() {
       if (code === 'riesgo_amarillo_o_metodo_pago_riesgoso') return 'Riesgo amarillo o pago riesgoso (efectivo/mixto).';
       if (code === 'frecuencia_excesiva_fraccionamiento') return 'Frecuencia excesiva de operaciones y múltiples placas en ventana.';
       if (code === 'uso_intensivo_efectivo') return 'Uso intensivo de efectivo detectado en ventana temporal.';
+      if (code === 'hit_open_sanctions_medio') return 'Coincidencia de nombre en listas internacionales. Compare si es la misma persona.';
+      if (code === 'hit_open_sanctions_alto_riesgo') return 'Coincidencia fuerte en listas internacionales. Confirme identidad antes de decidir.';
+      if (code === 'hit_open_sanctions_pagador') return 'Coincidencia de nombre del pagador en listas. Compare si es la misma persona.';
+      if (code === 'resultado_consulta_manual') return 'Resultado de consulta manual: hay coincidencia. Compare nombres en la DDI.';
+      if (code === 'resultado_consulta_lote') return 'Resultado de lote: hay coincidencia. Compare nombres en la DDI.';
       return reason || 'Sin detalle de motor.';
     },
     [],
@@ -1828,6 +1942,20 @@ export default function Sarlaft() {
                 </div>
               )}
 
+              <div className="mt-4">
+                <SarlaftMatchComparePanel
+                  consultedName={createdManualCheck.full_name}
+                  consultedDocType={createdManualCheck.doc_type}
+                  consultedDocNumber={createdManualCheck.doc_number}
+                  consultedRole="cliente"
+                  matches={createdManualCheck.list_matches}
+                  informational={
+                    createdManualCheck.risk_level === 'verde' &&
+                    Boolean(createdManualCheck.list_matches && createdManualCheck.list_matches.length > 0)
+                  }
+                />
+              </div>
+
               <div className="mt-4 overflow-x-auto rounded-xl border border-white/90 bg-white">
                 <table className="min-w-full text-left text-sm">
                   <thead className="text-xs uppercase tracking-wide text-slate-500">
@@ -1890,7 +2018,16 @@ export default function Sarlaft() {
                   <button
                     type="button"
                     className="btn-corporate-primary px-4 py-2 text-sm"
-                    onClick={() => setDecisionModal({ alertId: createdManualCheck.alert_id as string })}
+                    onClick={() =>
+                      openDecisionModal({
+                        alertId: createdManualCheck.alert_id as string,
+                        consulted_full_name: createdManualCheck.full_name,
+                        consulted_doc_type: createdManualCheck.doc_type,
+                        consulted_doc_number: createdManualCheck.doc_number,
+                        consulted_role: 'cliente',
+                        list_matches: createdManualCheck.list_matches,
+                      })
+                    }
                   >
                     Abrir DDI
                   </button>
@@ -2150,6 +2287,29 @@ export default function Sarlaft() {
                           <p><span className="font-semibold text-slate-700">Pago:</span> {row.payment_method || '—'}</p>
                           <p><span className="font-semibold text-slate-700">Score:</span> {Number(row.risk_score || 0).toFixed(2)}</p>
                         </div>
+                        {(row.list_match_caption || ['amarillo', 'rojo'].includes((row.risk_level || '').toLowerCase())) && (
+                          <p
+                            className={`mt-2 rounded-md border px-2.5 py-1.5 text-[12px] ${
+                              ['amarillo', 'rojo'].includes((row.risk_level || '').toLowerCase())
+                                ? 'border-amber-200 bg-amber-50 text-amber-950'
+                                : 'border-slate-200 bg-slate-50 text-slate-700'
+                            }`}
+                          >
+                            {row.list_match_caption ? (
+                              <>
+                                <span className="font-semibold">Lista:</span> {row.list_match_caption}
+                                {typeof row.list_match_score_percent === 'number'
+                                  ? ` (${row.list_match_score_percent.toFixed(1)}%)`
+                                  : ''}
+                                {['amarillo', 'rojo'].includes((row.risk_level || '').toLowerCase())
+                                  ? ' · Compare si es la misma persona. Un nombre parecido no basta.'
+                                  : ' · Nombre parecido, documento no coincide. No abre DDI.'}
+                              </>
+                            ) : (
+                              <>Hay coincidencia en listas. Abra la DDI para comparar nombres.</>
+                            )}
+                          </p>
+                        )}
                       </td>
                     </tr>
                   )}
@@ -2577,7 +2737,15 @@ export default function Sarlaft() {
                       )}
                     </td>
                     <td className="py-2 pr-3 text-slate-700">{row.operacion_ref || row.case_id || '—'}</td>
-                    <td className="py-2 pr-3 text-slate-700">{alertReasonLabel(row.reason)}</td>
+                    <td className="py-2 pr-3 text-slate-700">
+                      <p>{alertReasonLabel(row.reason)}</p>
+                      {row.list_matches && row.list_matches.length > 0 && (
+                        <p className="mt-0.5 max-w-[280px] truncate text-[11px] text-slate-500" title={`${row.consulted_full_name || ''} vs ${row.list_matches[0].caption}`}>
+                          {(row.consulted_full_name || 'Consultado')} · lista: {row.list_matches[0].caption}
+                          {typeof row.list_matches[0].score_percent === 'number' ? ` (${row.list_matches[0].score_percent.toFixed(1)}%)` : ''}
+                        </p>
+                      )}
+                    </td>
                     <td className="py-2 pr-3 text-slate-700 capitalize">{row.payment_method || '—'}</td>
                     <td className="py-2 pr-3 text-slate-700">{typeof row.transaction_amount_cop === 'number' ? money(row.transaction_amount_cop) : '—'}</td>
                     <td className="py-2 pr-3 text-slate-700">{typeof row.cash_amount_cop === 'number' ? money(row.cash_amount_cop) : '—'}</td>
@@ -2623,24 +2791,20 @@ export default function Sarlaft() {
                         <button
                           className="btn-corporate-muted px-2.5 py-1 text-xs disabled:opacity-50"
                           disabled={decideAlertMutation.isLoading || !row.case_id}
-                          onClick={() => {
-                            setDecisionModal({ alertId: row.id });
-                            setDecisionNotes('');
-                            setDecisionFundsSource('');
-                            setDecisionEconomicSupport('');
-                            setDecisionCustomerProfile('');
-                            setDecisionOperationJustification('');
-                            setDecisionRelationshipWithAssets('');
-                            setDecisionActsOnBehalf('propia');
-                            setDecisionPepStatus('no_informado');
-                            setDecisionPaymentConsistency('no_aplica');
-                            setDecisionCashierInterview('normal');
-                            setDecisionUnusualSignals([]);
-                            setDecisionSupportRefsRaw('');
-                            setDecisionOfficialConclusion('');
-                            setDecisionFollowUpRequired(false);
-                            setDecisionFollowUpDate('');
-                          }}
+                          onClick={() =>
+                            openDecisionModal({
+                              alertId: row.id,
+                              consulted_full_name: row.consulted_full_name,
+                              consulted_doc_type: row.consulted_doc_type,
+                              consulted_doc_number: row.consulted_doc_number,
+                              consulted_role: row.consulted_role,
+                              list_matches: row.list_matches,
+                              reason: row.reason,
+                              rule_code: row.rule_code,
+                              operacion_ref: row.operacion_ref,
+                              payment_method: row.payment_method,
+                            })
+                          }
                         >
                           {row.case_id ? 'Evaluar alerta (DDI)' : 'Solo trazabilidad'}
                         </button>
@@ -3085,7 +3249,14 @@ export default function Sarlaft() {
                               className="btn-corporate-muted px-2 py-1 text-[11px]"
                               onClick={() => {
                                 if (row.alert_id) {
-                                  setDecisionModal({ alertId: row.alert_id });
+                                  openDecisionModal({
+                                    alertId: row.alert_id,
+                                    consulted_full_name: row.full_name,
+                                    consulted_doc_type: row.doc_type,
+                                    consulted_doc_number: row.doc_number,
+                                    consulted_role: 'cliente',
+                                    list_matches: row.list_matches,
+                                  });
                                   return;
                                 }
                                 setSarlaftSeccion('alertas');
@@ -3210,7 +3381,16 @@ export default function Sarlaft() {
                         {row.alert_id && rowDdi.open && (
                           <button
                             className="btn-corporate-muted px-2 py-1 text-[11px]"
-                            onClick={() => setDecisionModal({ alertId: row.alert_id as string })}
+                            onClick={() =>
+                              openDecisionModal({
+                                alertId: row.alert_id as string,
+                                consulted_full_name: row.full_name,
+                                consulted_doc_type: row.doc_type,
+                                consulted_doc_number: row.doc_number,
+                                consulted_role: 'cliente',
+                                list_matches: row.list_matches,
+                              })
+                            }
                           >
                             DDI
                           </button>
@@ -3258,7 +3438,7 @@ export default function Sarlaft() {
 
         {decisionModal && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
-            <div className="modal-panel glass-card max-h-[90vh] w-full max-w-2xl overflow-y-auto border border-slate-200/80 p-5">
+            <div className="modal-panel glass-card max-h-[90vh] w-full max-w-3xl overflow-y-auto border border-slate-200/80 p-5">
               <div className="modal-header-sticky -mx-5 mb-4 border-b border-slate-200 px-5 pb-3 pt-1">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -3269,6 +3449,13 @@ export default function Sarlaft() {
                     <p className="text-xs text-slate-500">
                       La venta no se bloquea; esta decisión exige soporte documental para trazabilidad ante auditoría.
                     </p>
+                    {(decisionModal.operacion_ref || decisionModal.rule_code) && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        {[decisionModal.operacion_ref, decisionModal.rule_code, decisionModal.payment_method]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
                   </div>
                   <button
                     className="rounded-md border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
@@ -3278,6 +3465,25 @@ export default function Sarlaft() {
                   </button>
                 </div>
               </div>
+
+              {(() => {
+                const alertRow = internalAlertsRows.find((r) => r.id === decisionModal.alertId);
+                const matches =
+                  (alertRow?.list_matches && alertRow.list_matches.length > 0
+                    ? alertRow.list_matches
+                    : decisionModal.list_matches) || [];
+                return (
+                  <div className="mb-4">
+                    <SarlaftMatchComparePanel
+                      consultedName={alertRow?.consulted_full_name || decisionModal.consulted_full_name}
+                      consultedDocType={alertRow?.consulted_doc_type || decisionModal.consulted_doc_type}
+                      consultedDocNumber={alertRow?.consulted_doc_number || decisionModal.consulted_doc_number}
+                      consultedRole={alertRow?.consulted_role || decisionModal.consulted_role}
+                      matches={matches}
+                    />
+                  </div>
+                );
+              })()}
 
               <div className="space-y-3">
                 <textarea

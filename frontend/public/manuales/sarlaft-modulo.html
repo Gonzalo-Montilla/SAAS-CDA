@@ -249,6 +249,9 @@
     <p>
       Es la entrevista y el soporte que deja constancia de por qué el trámite sigue o por qué se reporta.
       Complete origen de fondos, actividad económica, coherencia del pago y conclusión oficial.
+      La DDI muestra lado a lado el nombre consultado y el de la lista, con el porcentaje de parecido.
+      El oficial compara: homónimo (apellidos o documento distintos) se cierra como justificada;
+      si es la misma persona, sospechosa / SIREL. Un nombre parecido no basta.
     </p>
     <ul>
       <li><strong>Justificada:</strong> operación inusual con explicación. Queda cerrada. No va a SIREL.</li>
@@ -269,6 +272,8 @@
       El interruptor <strong>API externa</strong> enciende las consultas automáticas a listas (identidad, nacionales, sanciones)
       en Caja y en el módulo. El <strong>motor interno</strong> (efectivo, frecuencia de trámites, umbral) sigue activo
       aunque la API esté inactiva. En modo inactivo, el oficial consulta desde Consultas o Lotes.
+      En listas internacionales, un nombre parecido sin el mismo documento no abre DDI: se guarda como homónimo.
+      Alerta automática solo si coincide el documento o el nombre es casi exacto.
     </p>
 
     <h2>11. Checklist de cierre</h2>

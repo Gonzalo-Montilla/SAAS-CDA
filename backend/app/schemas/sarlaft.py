@@ -171,6 +171,8 @@ class SarlaftCaseSummaryResponse(BaseModel):
     cliente_doc_number: str | None = None
     cliente_full_name: str | None = None
     created_at: datetime
+    list_match_caption: str | None = None
+    list_match_score_percent: float | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -210,6 +212,16 @@ class SarlaftManualCheckCreate(BaseModel):
         return self
 
 
+class SarlaftListMatch(BaseModel):
+    caption: str
+    score_percent: float | None = None
+    schema: str | None = None
+    datasets: str | None = None
+    birth_date: str | None = None
+    identifiers: str | None = None
+    source: str | None = None
+
+
 class SarlaftManualCheckResponse(BaseModel):
     id: UUID
     subject_type: str
@@ -243,6 +255,7 @@ class SarlaftManualCheckResponse(BaseModel):
     certificate_code: str | None = None
     certificate_issued_at: datetime | None = None
     created_at: datetime
+    list_matches: list[SarlaftListMatch] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -310,6 +323,11 @@ class SarlaftInternalAlertResponse(BaseModel):
     decision_notes: str | None = None
     reviewed_at: datetime | None = None
     created_at: datetime
+    consulted_full_name: str | None = None
+    consulted_doc_type: str | None = None
+    consulted_doc_number: str | None = None
+    consulted_role: str | None = None
+    list_matches: list[SarlaftListMatch] = Field(default_factory=list)
 
 
 class SarlaftInternalAlertDecisionRequest(BaseModel):
@@ -422,6 +440,7 @@ class SarlaftBatchRowResponse(BaseModel):
     alert_id: UUID | None = None
     ddi_status: str = "none"
     created_at: datetime
+    list_matches: list[SarlaftListMatch] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 

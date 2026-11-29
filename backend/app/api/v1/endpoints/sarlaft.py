@@ -4,6 +4,7 @@ Endpoints SARLAFT (Sprint 1).
 from collections import defaultdict, deque
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 import hashlib
 import html
 import io
@@ -38,6 +39,7 @@ from app.schemas.sarlaft import (
     SarlaftCertificateVerificationResponse,
     SarlaftInternalAlertDecisionRequest,
     SarlaftInternalAlertResponse,
+    SarlaftListMatch,
     SarlaftSirelQueueItem,
     SarlaftSirelMarkReportedRequest,
     SarlaftBatchJobResponse,
@@ -71,7 +73,10 @@ from app.services.sarlaft_hits import (
     classify_combined_risk,
     extract_source_urls,
     identity_from_hits,
+    list_match_summaries,
     manual_consult_concept,
+    opensanctions_precision_decision,
+    usable_doc_number,
     national_hit_count,
     national_sources_from_hits,
     national_unavailable_labels,
@@ -140,22 +145,36 @@ def _map_screening_hits(raw_results: list[dict]) -> list[SarlaftScreeningHit]:
 
 
 def _classify_screening(dataset: str, hits: list[SarlaftScreeningHit], threshold: float) -> tuple[str, str, bool]:
-    if not hits:
-        return ("verde", "Sin coincidencias relevantes. Continuar flujo normal.", False)
-    max_score = max((h.score or 0.0) for h in hits)
-    has_alert = max_score >= threshold
-    ds = (dataset or "").strip().lower()
-    if ds == "sanctions":
+    """Compat: el corte de precisión usa opensanctions_precision_decision sobre el JSON crudo."""
+    raw = [{"score": h.score, "properties": {}} for h in hits]
+    auto_red = float(settings.OPENSANCTIONS_AUTO_RED_SCORE_THRESHOLD or 0.95)
+    decision = opensanctions_precision_decision(raw, None, name_threshold=threshold, auto_red_threshold=auto_red)
+    return _precision_to_screening_tuple(decision, dataset)
+
+
+def _precision_to_screening_tuple(decision: dict, dataset: str | None = None) -> tuple[str, str, bool]:
+    risk = str(decision.get("risk_level") or "verde").strip().lower() or "verde"
+    reason = str(decision.get("reason") or "")
+    if risk == "rojo":
         return (
-            "rojo" if has_alert else "amarillo",
-            "Escalar a oficial de cumplimiento y documentar debida diligencia.",
-            has_alert,
+            "rojo",
+            "Coincidencia de identidad en listas. Documentar DDI y valorar ROS.",
+            True,
         )
-    return (
-        "amarillo" if has_alert else "verde",
-        "Revisión manual por oficial antes de cerrar el caso.",
-        has_alert,
-    )
+    if risk == "amarillo":
+        return (
+            "amarillo",
+            "El documento coincide con una lista. El oficial debe abrir DDI.",
+            True,
+        )
+    if reason == "homonimo_sin_documento":
+        return (
+            "verde",
+            "Nombre parecido, sin el mismo documento. No abre DDI automática. El oficial puede revisarlo en la consulta.",
+            False,
+        )
+    _ = dataset
+    return ("verde", "Sin coincidencias relevantes. Continuar flujo normal.", False)
 
 
 def _sarlaft_result_label(risk_level: str) -> str:
@@ -293,13 +312,26 @@ def _run_opensanctions_screening(
         limit=limit,
     )
     raw_results = screening.get("results") or []
-    source_labels, source_coverage = _source_coverage_from_hits(raw_results if isinstance(raw_results, list) else [])
-    hits = _map_screening_hits(raw_results if isinstance(raw_results, list) else [])
+    raw_list = raw_results if isinstance(raw_results, list) else []
+    source_labels, source_coverage = _source_coverage_from_hits(raw_list)
+    hits = _map_screening_hits(raw_list)
     threshold = float(settings.OPENSANCTIONS_ALERT_SCORE_THRESHOLD or 0.75)
-    risk_level, recommended_action, alert = _classify_screening(
+    auto_red = float(settings.OPENSANCTIONS_AUTO_RED_SCORE_THRESHOLD or 0.95)
+    consulted = (
+        usable_doc_number(id_number)
+        or usable_doc_number(tax_number)
+        or usable_doc_number(document_number)
+        or None
+    )
+    decision = opensanctions_precision_decision(
+        raw_list,
+        consulted,
+        name_threshold=threshold,
+        auto_red_threshold=auto_red,
+    )
+    risk_level, recommended_action, alert = _precision_to_screening_tuple(
+        decision,
         str(screening.get("dataset") or dataset or "default"),
-        hits,
-        threshold,
     )
     return screening, hits, threshold, risk_level, recommended_action, alert
 
@@ -718,6 +750,105 @@ def _empty_national_sources(message: str) -> dict:
     }
 
 
+def _text_or_none(value: Any) -> str | None:
+    raw = str(value or "").strip()
+    return raw or None
+
+
+def _match_context_for_alert(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    case: SarlaftCase | None,
+    meta: dict,
+) -> dict[str, Any]:
+    """Cliente/pagador consultado vs nombres que trajo la lista (incluye alertas ya generadas)."""
+    role = str(meta.get("role") or "cliente").strip().lower() or "cliente"
+    if role not in {"cliente", "pagador"}:
+        role = "cliente"
+    check: SarlaftManualCheck | None = None
+    manual_id_raw = str(meta.get("manual_check_id") or "").strip()
+    if manual_id_raw:
+        try:
+            check = (
+                db.query(SarlaftManualCheck)
+                .filter(
+                    SarlaftManualCheck.id == UUID(manual_id_raw),
+                    SarlaftManualCheck.tenant_id == tenant_id,
+                )
+                .first()
+            )
+        except ValueError:
+            check = None
+    if check is None and case and getattr(case, "linked_manual_check_id", None):
+        check = (
+            db.query(SarlaftManualCheck)
+            .filter(
+                SarlaftManualCheck.id == case.linked_manual_check_id,
+                SarlaftManualCheck.tenant_id == tenant_id,
+            )
+            .first()
+        )
+    party: SarlaftCaseParty | None = None
+    if case:
+        party = (
+            db.query(SarlaftCaseParty)
+            .filter(
+                SarlaftCaseParty.case_id == case.id,
+                SarlaftCaseParty.tenant_id == tenant_id,
+                SarlaftCaseParty.role == role,
+            )
+            .first()
+        )
+        if party is None:
+            party = (
+                db.query(SarlaftCaseParty)
+                .filter(
+                    SarlaftCaseParty.case_id == case.id,
+                    SarlaftCaseParty.tenant_id == tenant_id,
+                )
+                .first()
+            )
+    ident = identity_from_hits(check.hits_json) if check else None
+    ident = ident if isinstance(ident, dict) else {}
+    full_name = (
+        _text_or_none(ident.get("full_name"))
+        or (party.full_name if party else None)
+        or (check.full_name if check else None)
+        or _text_or_none(meta.get("consulted_full_name") or meta.get("cliente_full_name"))
+    )
+    doc_type = (
+        _text_or_none(ident.get("doc_type"))
+        or (party.doc_type if party else None)
+        or (check.doc_type if check else None)
+        or _text_or_none(meta.get("consulted_doc_type") or meta.get("cliente_doc_type"))
+    )
+    doc_number = (
+        _text_or_none(ident.get("doc_number"))
+        or (party.doc_number if party else None)
+        or (check.doc_number if check else None)
+        or _text_or_none(
+            meta.get("consulted_doc_number")
+            or meta.get("cliente_doc_number")
+            or meta.get("doc_number")
+        )
+    )
+    if role == "pagador" and party:
+        full_name = party.full_name or full_name
+        doc_type = party.doc_type or doc_type
+        doc_number = party.doc_number or doc_number
+    matches = list_match_summaries(check.hits_json, pagador=(role == "pagador")) if check else []
+    if not matches and isinstance(meta.get("list_matches"), list):
+        matches = [row for row in meta["list_matches"] if isinstance(row, dict) and row.get("caption")]
+    return {
+        "consulted_full_name": full_name,
+        "consulted_doc_type": doc_type,
+        "consulted_doc_number": doc_number,
+        "consulted_role": role,
+        "list_matches": [SarlaftListMatch(**row) if not isinstance(row, SarlaftListMatch) else row for row in matches],
+    }
+
+
 def _manual_check_response(
     row: SarlaftManualCheck,
     *,
@@ -757,6 +888,7 @@ def _manual_check_response(
     payload["ddi_status"] = ddi_status if ddi_status in {"open", "justificada", "sospechosa"} else "none"
     payload["alert_id"] = alert_id if display_risk != "verde" or payload["ddi_status"] != "none" else None
     payload["case_id"] = case_id if display_risk != "verde" or payload["ddi_status"] != "none" else None
+    payload["list_matches"] = list_match_summaries(row.hits_json)
     return SarlaftManualCheckResponse(**payload)
 
 
@@ -769,6 +901,7 @@ def _batch_row_response(
     *,
     alert_id: UUID | None = None,
     ddi_status: str = "none",
+    list_matches: list | None = None,
 ) -> SarlaftBatchRowResponse:
     payload = SarlaftBatchRowResponse.model_validate(row).model_dump()
     payload["source_labels"] = (
@@ -795,6 +928,7 @@ def _batch_row_response(
     payload["concept_label"] = concept
     payload["alert_id"] = alert_id
     payload["ddi_status"] = ddi_status if ddi_status in {"open", "justificada", "sospechosa"} else "none"
+    payload["list_matches"] = list_matches or []
     return SarlaftBatchRowResponse(**payload)
 
 
@@ -1533,6 +1667,7 @@ def list_sarlaft_batch_job_rows(
     for r in rows:
         alert_id = None
         ddi_status = "none"
+        row_matches: list = []
         if r.created_manual_check_id:
             check = (
                 db.query(SarlaftManualCheck)
@@ -1545,7 +1680,8 @@ def list_sarlaft_batch_job_rows(
             if check:
                 alert_id, _ = _latest_alert_link_for_check(db, tenant_id=current_user.tenant_id, row=check)
                 ddi_status = _manual_check_ddi_status(db, tenant_id=current_user.tenant_id, row=check)
-        out.append(_batch_row_response(r, alert_id=alert_id, ddi_status=ddi_status))
+                row_matches = list_match_summaries(check.hits_json)
+        out.append(_batch_row_response(r, alert_id=alert_id, ddi_status=ddi_status, list_matches=row_matches))
     return out
 
 
@@ -2009,10 +2145,26 @@ def list_sarlaft_cases(
         if p.case_id not in party_by_case_id:
             party_by_case_id[p.case_id] = p
 
+    check_ids = [r.linked_manual_check_id for r in rows if getattr(r, "linked_manual_check_id", None)]
+    check_by_id: dict[UUID, SarlaftManualCheck] = {}
+    if check_ids:
+        checks = (
+            db.query(SarlaftManualCheck)
+            .filter(
+                SarlaftManualCheck.tenant_id == current_user.tenant_id,
+                SarlaftManualCheck.id.in_(check_ids),
+            )
+            .all()
+        )
+        check_by_id = {c.id: c for c in checks}
+
     out: list[SarlaftCaseSummaryResponse] = []
     for r in rows:
         party = party_by_case_id.get(r.id)
         meta = party.metadata_json if (party and isinstance(party.metadata_json, dict)) else {}
+        check = check_by_id.get(r.linked_manual_check_id) if r.linked_manual_check_id else None
+        matches = list_match_summaries(check.hits_json) if check else []
+        top = matches[0] if matches else None
         out.append(
             SarlaftCaseSummaryResponse(
                 id=r.id,
@@ -2029,6 +2181,8 @@ def list_sarlaft_cases(
                 cliente_doc_number=party.doc_number if party else None,
                 cliente_full_name=party.full_name if party else None,
                 created_at=r.created_at,
+                list_match_caption=(str(top.get("caption") or "").strip() or None) if top else None,
+                list_match_score_percent=(top.get("score_percent") if top else None),
             )
         )
     return out
@@ -2195,6 +2349,12 @@ def list_sarlaft_internal_alerts(
 
         if decision_status == "sospechosa":
             operation_classification = "operacion_sospechosa"
+        comparison = _match_context_for_alert(
+            db,
+            tenant_id=current_user.tenant_id,
+            case=case,
+            meta=meta,
+        )
         items.append(
             SarlaftInternalAlertResponse(
                 id=row.id,
@@ -2214,6 +2374,7 @@ def list_sarlaft_internal_alerts(
                 decision_notes=str(review_meta.get("notes") or "").strip() or None,
                 reviewed_at=review.created_at if review else None,
                 created_at=row.created_at,
+                **comparison,
             )
         )
     return items
@@ -2574,6 +2735,12 @@ def decide_sarlaft_internal_alert(
     operation_classification = str(meta.get("operation_classification") or "").strip() or None
     if payload.decision == "sospechosa":
         operation_classification = "operacion_sospechosa"
+    comparison = _match_context_for_alert(
+        db,
+        tenant_id=current_user.tenant_id,
+        case=case,
+        meta=meta,
+    )
     return SarlaftInternalAlertResponse(
         id=alert_row.id,
         case_id=resolved_case_id,
@@ -2592,6 +2759,7 @@ def decide_sarlaft_internal_alert(
         decision_notes=(payload.notes or "").strip() or None,
         reviewed_at=datetime.utcnow(),
         created_at=alert_row.created_at,
+        **comparison,
     )
 
 
