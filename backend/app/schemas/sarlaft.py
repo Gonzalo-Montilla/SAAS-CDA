@@ -106,6 +106,7 @@ class SarlaftCaseResponse(BaseModel):
     cliente_doc_number: str | None = None
     cliente_full_name: str | None = None
     created_by_user_id: UUID
+    linked_manual_check_id: UUID | None = None
     created_at: datetime
     updated_at: datetime | None = None
     parties: list[SarlaftCasePartyResponse] = Field(default_factory=list)
@@ -238,6 +239,7 @@ class SarlaftManualCheckResponse(BaseModel):
     retry_hint: str | None = None
     alert_id: UUID | None = None
     case_id: UUID | None = None
+    ddi_status: str = "none"
     certificate_code: str | None = None
     certificate_issued_at: datetime | None = None
     created_at: datetime
@@ -412,8 +414,13 @@ class SarlaftBatchRowResponse(BaseModel):
     alert: bool
     source_labels: list[str] = Field(default_factory=list)
     source_coverage: dict[str, bool] = Field(default_factory=dict)
+    coverage_incomplete: bool = False
+    unavailable_sources: list[str] = Field(default_factory=list)
+    concept_label: str | None = None
     error_detail: str | None = None
     created_manual_check_id: UUID | None = None
+    alert_id: UUID | None = None
+    ddi_status: str = "none"
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

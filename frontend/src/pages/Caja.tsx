@@ -974,7 +974,52 @@ function VehiculosPendientes({
   const { showToast } = useToast();
   const [vehiculoSeleccionado, setVehiculoSeleccionado] = useState<Vehiculo | null>(null);
   const [busqueda, setBusqueda] = useState('');
-  const [sarlaftEscalationNotice, setSarlaftEscalationNotice] = useState<string | null>(null);
+  const [sarlaftEscalationNotice, setSarlaftEscalationNotice] = useState<{
+    message: string;
+    risk?: string;
+  } | null>(null);
+  const sarlaftFollowupTokenRef = useRef(0);
+
+  const startSarlaftFollowup = (opts: {
+    vehiculoId: string;
+    alreadyShown: boolean;
+    previousRisk: string;
+  }) => {
+    const token = ++sarlaftFollowupTokenRef.current;
+    const { vehiculoId, alreadyShown, previousRisk } = opts;
+    void (async () => {
+      for (let i = 0; i < 12; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        if (token !== sarlaftFollowupTokenRef.current) return;
+        try {
+          const follow = await vehiculosApi.sarlaftFollowup(vehiculoId);
+          if (follow.national_pending) continue;
+          const nowRisk = (follow.risk_level || 'verde').toLowerCase();
+          const shouldTell =
+            follow.alert_generated &&
+            (!alreadyShown || (nowRisk === 'rojo' && previousRisk !== 'rojo'));
+          if (shouldTell) {
+            setSarlaftEscalationNotice({
+              message:
+                follow.alert_message ||
+                'Llegó un hallazgo en listas después del cobro. El cliente ya puede seguir. Avisa al oficial.',
+              risk: nowRisk,
+            });
+          }
+          return;
+        } catch {
+          continue;
+        }
+      }
+      if (token === sarlaftFollowupTokenRef.current) {
+        showToast(
+          'info',
+          'Listas nacionales',
+          'El cobro ya quedó. La consulta de listas sigue en SARLAFT; el oficial la verá ahí.',
+        );
+      }
+    })();
+  };
   const [expandedExtras, setExpandedExtras] = useState<Record<string, boolean>>({});
   const [posReceiptPayload, setPosReceiptPayload] = useState<PosReceiptPrintPayload | null>(null);
   const { data: posReceiptSettings } = useQuery({
@@ -1032,28 +1077,41 @@ function VehiculosPendientes({
     notificarPasoCaja(vehiculo);
     setVehiculoSeleccionado(vehiculo);
   };
+  const sarlaftRisk = (sarlaftEscalationNotice?.risk || '').toLowerCase();
+  const sarlaftIsRed = sarlaftRisk === 'rojo';
   const sarlaftEscalationModal = sarlaftEscalationNotice ? (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/70 p-4 backdrop-blur-sm">
       <div
-        className="modal-panel w-full max-w-lg border border-rose-200 bg-white p-6"
+        className={`modal-panel w-full max-w-lg border bg-white p-6 ${
+          sarlaftIsRed ? 'border-rose-200' : 'border-amber-200'
+        }`}
         role="dialog"
         aria-modal="true"
-        aria-label="Alerta SARLAFT para cajera"
+        aria-label="Aviso SARLAFT para caja"
       >
         <div className="mb-4 flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rose-100 text-rose-700">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+              sarlaftIsRed ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'
+            }`}
+          >
             <AlertTriangle className="h-5 w-5" />
           </div>
           <div>
-            <h4 className="text-lg font-bold text-slate-900">Alerta SARLAFT detectada</h4>
+            <h4 className="text-lg font-bold text-slate-900">Avisa al oficial de cumplimiento</h4>
             <p className="mt-1 text-sm text-slate-700">
-              El cobro ya quedó registrado. El cliente puede continuar. Avisa al Oficial de
-              Cumplimiento para la debida diligencia (DDI).
+              El cobro ya quedó. El cliente sigue. Tú solo avisas; no detengas la fila.
             </p>
           </div>
         </div>
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
-          {sarlaftEscalationNotice}
+        <div
+          className={`rounded-lg border px-3 py-2 text-sm ${
+            sarlaftIsRed
+              ? 'border-rose-200 bg-rose-50 text-rose-900'
+              : 'border-amber-200 bg-amber-50 text-amber-950'
+          }`}
+        >
+          {sarlaftEscalationNotice.message}
         </div>
         <div className="mt-5 flex justify-end">
           <button
@@ -1079,6 +1137,7 @@ function VehiculosPendientes({
       <>
         <LoadingSpinner message="Cargando vehículos pendientes de cobro..." />
         {posPromptModal}
+        {sarlaftEscalationModal}
       </>
     );
   }
@@ -1356,7 +1415,8 @@ function VehiculosPendientes({
           <ModalCobro
             vehiculo={vehiculoSeleccionado}
             onClose={() => setVehiculoSeleccionado(null)}
-            onSarlaftEscalation={(message) => setSarlaftEscalationNotice(message)}
+            onSarlaftEscalation={(notice) => setSarlaftEscalationNotice(notice)}
+            onSarlaftFollowup={startSarlaftFollowup}
             posReceiptSettings={posReceiptSettings}
             onCobroExitoso={(payload) => setPosReceiptPayload(payload)}
           />
@@ -1373,12 +1433,18 @@ function ModalCobro({
   vehiculo,
   onClose,
   onSarlaftEscalation,
+  onSarlaftFollowup,
   posReceiptSettings,
   onCobroExitoso,
 }: {
   vehiculo: Vehiculo,
   onClose: () => void,
-  onSarlaftEscalation: (message: string) => void,
+  onSarlaftEscalation: (notice: { message: string; risk?: string }) => void,
+  onSarlaftFollowup?: (opts: {
+    vehiculoId: string;
+    alreadyShown: boolean;
+    previousRisk: string;
+  }) => void,
   posReceiptSettings?: PosReceiptSettings | null,
   onCobroExitoso: (payload: PosReceiptPrintPayload | null) => void,
 }) {
@@ -1415,6 +1481,10 @@ function ModalCobro({
     sistecredito: 0,
   });
   const [canalTransferencia, setCanalTransferencia] = useState<CanalTransferencia | ''>('');
+  const [pagaOtraPersona, setPagaOtraPersona] = useState(false);
+  const [pagadorNombre, setPagadorNombre] = useState('');
+  const [pagadorDocType, setPagadorDocType] = useState('CC');
+  const [pagadorDocNumber, setPagadorDocNumber] = useState('');
 
   const valorPreventivaNum = Number(valorPreventiva || 0);
 
@@ -1471,8 +1541,11 @@ function ModalCobro({
     esCobroExento ||
     !requiereCanalTransferencia(metodoPago, desgloseMixto) ||
     Boolean(canalTransferencia);
+  const pagadorOk =
+    !pagaOtraPersona ||
+    (pagadorNombre.trim().length >= 2 && pagadorDocNumber.trim().length >= 5);
   const puedeConfirmarCobro =
-    todosRegistrados && preventivaTieneValor && desgloseMixtoValido && canalTransferenciaOk;
+    todosRegistrados && preventivaTieneValor && desgloseMixtoValido && canalTransferenciaOk && pagadorOk;
 
   useEffect(() => {
     return () => {
@@ -1581,11 +1654,22 @@ function ModalCobro({
       } else {
         onCobroExitoso(null);
       }
-      if (vehiculoCobrado.sarlaft_alert_generated) {
-        onSarlaftEscalation(
-          vehiculoCobrado.sarlaft_alert_message ||
+      const alreadyShown = Boolean(vehiculoCobrado.sarlaft_alert_generated);
+      const previousRisk = (vehiculoCobrado.sarlaft_risk_level || 'verde').toLowerCase();
+      if (alreadyShown) {
+        onSarlaftEscalation({
+          message:
+            vehiculoCobrado.sarlaft_alert_message ||
             'El cobro ya quedó registrado. Avisa al Oficial de Cumplimiento. El cliente puede continuar.',
-        );
+          risk: previousRisk,
+        });
+      }
+      if (vehiculoCobrado.sarlaft_national_pending) {
+        onSarlaftFollowup?.({
+          vehiculoId: vehiculoCobrado.id,
+          alreadyShown,
+          previousRisk,
+        });
       }
       
       // Defer query invalidation to prevent React DOM errors
@@ -1629,6 +1713,10 @@ function ModalCobro({
       );
       return;
     }
+    if (pagaOtraPersona && (pagadorNombre.trim().length < 2 || pagadorDocNumber.trim().length < 5)) {
+      showToast('warning', 'Quién paga', 'Si paga otra persona, indica nombre y documento.');
+      return;
+    }
     if (requiereCanalTransferencia(metodoPago, desgloseMixto) && !canalTransferencia) {
       showToast(
         'warning',
@@ -1653,6 +1741,9 @@ function ModalCobro({
       valor_preventiva: esPreventiva && !esCobroExento ? valorPreventivaNum : undefined,
       desglose_mixto: desgloseParaEnviar,
       canal_transferencia: canalTransferencia || undefined,
+      pagador_nombre: pagaOtraPersona ? pagadorNombre.trim() : undefined,
+      pagador_doc_type: pagaOtraPersona ? pagadorDocType : undefined,
+      pagador_doc_number: pagaOtraPersona ? pagadorDocNumber.trim() : undefined,
       ...registros,
     });
   };
@@ -2353,6 +2444,65 @@ function ModalCobro({
               </div>
             )}
           </div>
+          )}
+
+          {!esCobroExento && (
+            <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 rounded border-slate-300"
+                  checked={pagaOtraPersona}
+                  onChange={(e) => setPagaOtraPersona(e.target.checked)}
+                />
+                <span>
+                  <span className="block text-sm font-semibold text-slate-900">Paga otra persona</span>
+                  <span className="text-xs text-slate-500">
+                    Márcalo solo si quien entrega el dinero no es {vehiculo.cliente_nombre || 'el cliente'}.
+                  </span>
+                </span>
+              </label>
+              {pagaOtraPersona && (
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Tipo
+                    <select
+                      className="input-corporate mt-1"
+                      value={pagadorDocType}
+                      onChange={(e) => setPagadorDocType(e.target.value)}
+                    >
+                      <option value="CC">CC</option>
+                      <option value="CE">CE</option>
+                      <option value="PA">PA</option>
+                      <option value="NIT">NIT</option>
+                    </select>
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Documento
+                    <input
+                      className="input-corporate mt-1"
+                      placeholder="Número"
+                      value={pagadorDocNumber}
+                      onChange={(e) => setPagadorDocNumber(e.target.value)}
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-slate-700 sm:col-span-1">
+                    Nombre de quien paga
+                    <input
+                      className="input-corporate mt-1"
+                      placeholder="Nombre completo"
+                      value={pagadorNombre}
+                      onChange={(e) => setPagadorNombre(e.target.value)}
+                    />
+                  </label>
+                  {!pagadorOk && (
+                    <p className="sm:col-span-3 text-xs text-amber-800">
+                      Indica documento (mín. 5) y nombre (mín. 2 letras) de quien entrega el dinero.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           <div className="modal-footer-sticky -mx-6 mt-6 border-t border-slate-200 px-6 pt-4">

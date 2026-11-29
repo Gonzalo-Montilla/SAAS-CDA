@@ -2701,6 +2701,24 @@ def ensure_sarlaft_schema(db):
     db.execute(
         text(
             """
+            ALTER TABLE sarlaft_manual_checks
+            ADD COLUMN IF NOT EXISTS source_case_id UUID REFERENCES sarlaft_cases(id)
+            """
+        )
+    )
+    db.execute(text("CREATE INDEX IF NOT EXISTS idx_sarlaft_manual_checks_source_case ON sarlaft_manual_checks(source_case_id)"))
+    db.execute(
+        text(
+            """
+            ALTER TABLE sarlaft_cases
+            ADD COLUMN IF NOT EXISTS linked_manual_check_id UUID REFERENCES sarlaft_manual_checks(id)
+            """
+        )
+    )
+    db.execute(text("CREATE INDEX IF NOT EXISTS idx_sarlaft_cases_linked_manual_check ON sarlaft_cases(linked_manual_check_id)"))
+    db.execute(
+        text(
+            """
             CREATE TABLE IF NOT EXISTS sarlaft_sirel_reports (
                 id UUID PRIMARY KEY,
                 tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,

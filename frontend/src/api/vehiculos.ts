@@ -195,6 +195,19 @@ export const vehiculosApi = {
     return response.data;
   },
 
+  sarlaftFollowup: async (vehiculoId: string): Promise<{
+    case_id?: string | null;
+    manual_check_id?: string | null;
+    risk_level: string;
+    national_status?: string | null;
+    national_pending: boolean;
+    alert_generated: boolean;
+    alert_message?: string | null;
+  }> => {
+    const response = await apiClient.get(`/vehiculos/${vehiculoId}/sarlaft-followup`);
+    return response.data;
+  },
+
   // Notificar al cliente que debe pasar a caja
   notificarPasoCaja: async (vehiculoId: string): Promise<NotificacionPasoCajaResponse> => {
     const response = await apiClient.post<NotificacionPasoCajaResponse>(`/vehiculos/${vehiculoId}/notificar-paso-caja`);

@@ -219,6 +219,9 @@ class VehiculoCobro(BaseModel):
         None,
         description="Obligatorio si metodo_pago es transferencia (o mixto con transferencia): nequi, daviplata o cuenta_principal",
     )
+    pagador_nombre: Optional[str] = Field(None, max_length=220)
+    pagador_doc_type: Optional[str] = Field(None, max_length=20)
+    pagador_doc_number: Optional[str] = Field(None, max_length=40)
 
 
 class CambiarMetodoPagoRequest(BaseModel):
@@ -286,6 +289,10 @@ class VehiculoResponse(BaseModel):
     sarlaft_alert_generated: Optional[bool] = None
     sarlaft_alert_count: Optional[int] = None
     sarlaft_alert_message: Optional[str] = None
+    sarlaft_case_id: Optional[UUID] = None
+    sarlaft_manual_check_id: Optional[UUID] = None
+    sarlaft_national_pending: Optional[bool] = None
+    sarlaft_risk_level: Optional[str] = None
     factura_corregida: Optional[bool] = False
     factura_correccion_estado: Optional[str] = None
     factura_correccion_motivo: Optional[str] = None
@@ -295,6 +302,16 @@ class VehiculoResponse(BaseModel):
     factura_correccion_factura_nueva: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SarlaftCajaFollowupResponse(BaseModel):
+    case_id: Optional[UUID] = None
+    manual_check_id: Optional[UUID] = None
+    risk_level: str = "verde"
+    national_status: Optional[str] = None
+    national_pending: bool = False
+    alert_generated: bool = False
+    alert_message: Optional[str] = None
 
 
 class VehiculoCobradoHoyResponse(BaseModel):

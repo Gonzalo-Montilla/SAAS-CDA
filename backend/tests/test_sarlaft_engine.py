@@ -3,6 +3,7 @@ from app.integrations.coresoft_sarlaft import _summarize_antecedentes
 from app.utils.sarlaft_lugar import humanize_lugar_colombia
 from app.services.sarlaft_hits import (
     build_stored_hits,
+    cash_amount_for_sarlaft,
     classify_combined_risk,
     colombia_coverage_from_national,
     consulted_list_rows,
@@ -10,10 +11,13 @@ from app.services.sarlaft_hits import (
     national_hit_count,
     national_status_label,
     national_unavailable_labels,
+    resolve_batch_subject_type,
     risk_from_engine_alerts,
     risk_from_national_sources,
     source_coverage_from_hits,
+    subject_type_from_doc,
     upgrade_risk_level,
+    usable_doc_number,
 )
 from app.services.sarlaft_internal_alert_engine import (
     _collect_docs,
@@ -228,6 +232,80 @@ def test_certificado_pdf_usa_nombres_colombianos_y_ciudad():
         performed_by_role="oficial_cumplimiento",
     )
     assert len(buf.getvalue()) > 1000
+
+
+def test_nit_es_persona_juridica_en_caja():
+    assert subject_type_from_doc("NIT") == "juridica"
+    assert subject_type_from_doc("nit") == "juridica"
+    assert subject_type_from_doc("CC") == "natural"
+    assert subject_type_from_doc(None) == "natural"
+
+
+def test_mixto_solo_cuenta_efectivo_en_motor():
+    assert cash_amount_for_sarlaft("efectivo", 500000) == 500000
+    assert cash_amount_for_sarlaft("tarjeta_debito", 500000) == 0
+    assert cash_amount_for_sarlaft("transferencia", 500000) == 0
+    assert cash_amount_for_sarlaft("mixto", 500000, {"efectivo": 120000, "tarjeta_debito": 380000}) == 120000
+    assert cash_amount_for_sarlaft("mixto", 500000, {"tarjeta_credito": 500000}) == 0
+    assert cash_amount_for_sarlaft("mixto", 500000, None) == 0
+
+
+def test_lote_csv_acepta_utf7_de_excel():
+    from app.utils.sarlaft_batch_csv import parse_sarlaft_batch_csv
+
+    raw = (
+        "subject+AF8-type,full+AF8-name,doc+AF8-type,doc+AF8-number,email,phone\r\n"
+        "natural,LUZ AIDA VIDAL TROCHEZ ,CC,48575398,montillalondono+AEA-gmail.com,3235492939\r\n"
+        "natural,LE+ANM-NIDAS QUITUMBO,CC,1123202970,a+AEA-b.com,3001111111\r\n"
+    ).encode("ascii")
+    rows, err = parse_sarlaft_batch_csv(raw)
+    assert err is None
+    assert len(rows) == 2
+    assert rows[0]["subject_type"] == "natural"
+    assert rows[0]["doc_number"] == "48575398"
+    assert rows[0]["email"] == "montillalondono@gmail.com"
+    assert rows[1]["full_name"].startswith("LE")
+
+
+def test_lote_csv_acepta_punto_y_coma_y_encabezados_en_espanol():
+    from app.utils.sarlaft_batch_csv import parse_sarlaft_batch_csv
+
+    raw = (
+        "tipo_sujeto;nombre;tipo_documento;documento;correo;telefono\n"
+        "natural;ANA PEREZ;CC;12345678;ana@cda.com;3001234567\n"
+    ).encode("utf-8")
+    rows, err = parse_sarlaft_batch_csv(raw)
+    assert err is None
+    assert rows[0]["full_name"] == "ANA PEREZ"
+    assert rows[0]["doc_type"] == "CC"
+
+
+def test_lote_csv_mensaje_claro_si_faltan_columnas():
+    from app.utils.sarlaft_batch_csv import parse_sarlaft_batch_csv
+
+    rows, err = parse_sarlaft_batch_csv(b"nombre,cedula\nANA,123\n")
+    assert rows == []
+    assert err and "Se esperaba" in err
+    assert "nombre" in err and "cedula" in err
+
+
+def test_nit_en_lote_gana_sobre_tipo_natural():
+    assert resolve_batch_subject_type("natural", "NIT") == "juridica"
+    assert resolve_batch_subject_type("juridica", "CC") == "juridica"
+    assert resolve_batch_subject_type("natural", "CC") == "natural"
+    assert resolve_batch_subject_type(None, None) == "natural"
+    assert usable_doc_number("N/D") == ""
+    assert usable_doc_number("  ") == ""
+    assert usable_doc_number("48575398") == "48575398"
+    from app.utils.sarlaft_batch_csv import parse_sarlaft_batch_csv
+
+    raw = (
+        "subject_type,full_name,doc_type,doc_number,email,phone\n"
+        "natural,EMPRESA SAS,NIT,900123456,a@b.com,6011234567\n"
+    ).encode("utf-8")
+    rows, err = parse_sarlaft_batch_csv(raw)
+    assert err is None
+    assert rows[0]["subject_type"] == "juridica"
 
 
 def test_lugar_nacimiento_codigo_coresoft_usa_ciudad():

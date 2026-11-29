@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import HTMLResponse, Response
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, get_current_user, require_sarlaft_enabled_for_tenant
@@ -61,6 +62,7 @@ from app.schemas.sarlaft import (
     SarlaftSubjectDocumentItem,
 )
 from app.utils.archivo_fiscal_pdf import guardar_pdf_archivo_fiscal
+from app.utils.sarlaft_batch_csv import parse_sarlaft_batch_csv
 from app.utils.sarlaft_certificate_pdf import build_sarlaft_manual_certificate_pdf
 from app.utils.sarlaft_expediente_pdf import build_sarlaft_expediente_template_pdf
 from app.services.sarlaft_audit import log_sarlaft_event
@@ -73,7 +75,9 @@ from app.services.sarlaft_hits import (
     national_hit_count,
     national_sources_from_hits,
     national_unavailable_labels,
+    resolve_batch_subject_type,
     source_coverage_from_hits,
+    upgrade_risk_level,
 )
 from app.services.sarlaft_intercda_async import process_due_intercda_jobs
 from app.services.sarlaft_national_async import process_due_national_jobs
@@ -338,11 +342,178 @@ def _build_case_response(
             "cliente_doc_number": cliente.doc_number if cliente else None,
             "cliente_full_name": cliente.full_name if cliente else None,
             "created_by_user_id": case.created_by_user_id,
+            "linked_manual_check_id": getattr(case, "linked_manual_check_id", None),
             "created_at": case.created_at,
             "updated_at": case.updated_at,
             "parties": [SarlaftCasePartyResponse.model_validate(p) for p in parties],
         }
     )
+
+
+def _create_screening_case_and_alert(
+    db: Session,
+    *,
+    current_user: Usuario,
+    risk_level: str,
+    risk_score: Decimal,
+    subject_type: str,
+    full_name: str,
+    doc_type: str | None,
+    doc_number: str | None,
+    email: str | None,
+    phone: str | None,
+    source_origin: str,
+    rule_code: str,
+    reason: str,
+    entity_type: str,
+    entity_id: UUID,
+    extra_after: dict | None = None,
+    operacion_prefix: str,
+) -> tuple[UUID, UUID]:
+    """Abre caso inusual + alerta con linked_case_id (consulta y lotes)."""
+    alert_level = "critica" if risk_level == "rojo" else "media"
+    case = SarlaftCase(
+        tenant_id=current_user.tenant_id,
+        sede_id=getattr(current_user, "sucursal_id", None),
+        operacion_ref=f"{operacion_prefix}-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{str(entity_id).split('-')[0].upper()}",
+        status="in_review",
+        risk_level=risk_level,
+        risk_score=risk_score or Decimal("0"),
+        transaction_amount_cop=Decimal("0"),
+        cash_amount_cop=Decimal("0"),
+        payment_method="otro",
+        created_by_user_id=current_user.id,
+    )
+    db.add(case)
+    db.flush()
+    db.add(
+        SarlaftCaseParty(
+            case_id=case.id,
+            tenant_id=current_user.tenant_id,
+            role="cliente",
+            doc_type=(doc_type or "CC").strip()[:20],
+            doc_number=(doc_number or f"{operacion_prefix}-{str(entity_id)[:8]}").strip()[:40],
+            full_name=(full_name or "Consulta SARLAFT").strip()[:220],
+            email=email,
+            phone=phone,
+            metadata_json={"source": source_origin, **(extra_after or {})},
+        )
+    )
+    after_json = {
+        "source_origin": source_origin,
+        "alert_level": alert_level,
+        "operation_classification": "operacion_inusual",
+        "rule_code": rule_code,
+        "reason": reason,
+        "risk_level": risk_level,
+        "risk_score": str(risk_score or 0),
+        "linked_case_id": str(case.id),
+        "subject_type": subject_type,
+        "doc_number": doc_number,
+        **(extra_after or {}),
+    }
+    alert_row = log_sarlaft_event(
+        db,
+        tenant_id=current_user.tenant_id,
+        actor_user=current_user,
+        action="internal_alert_generated",
+        entity_type=entity_type,
+        entity_id=entity_id,
+        after_json=after_json,
+    )
+    db.flush()
+    return case.id, alert_row.id
+
+
+def _alerts_related_to_manual_check(
+    db: Session, *, tenant_id: UUID, row: SarlaftManualCheck
+) -> list[SarlaftAuditLog]:
+    """Alertas de consulta, cobro o lote ligadas a esta consulta o a su caso."""
+    clauses = [
+        SarlaftAuditLog.entity_id == row.id,
+        SarlaftAuditLog.after_json["manual_check_id"].astext == str(row.id),
+    ]
+    if getattr(row, "source_case_id", None):
+        clauses.append(SarlaftAuditLog.entity_id == row.source_case_id)
+        clauses.append(SarlaftAuditLog.after_json["linked_case_id"].astext == str(row.source_case_id))
+    return (
+        db.query(SarlaftAuditLog)
+        .filter(
+            SarlaftAuditLog.tenant_id == tenant_id,
+            SarlaftAuditLog.action == "internal_alert_generated",
+            or_(*clauses),
+        )
+        .order_by(SarlaftAuditLog.created_at.desc())
+        .all()
+    )
+
+
+def _manual_check_ddi_status(db: Session, *, tenant_id: UUID, row: SarlaftManualCheck) -> str:
+    """none | open | justificada | sospechosa."""
+    alerts = _alerts_related_to_manual_check(db, tenant_id=tenant_id, row=row)
+    if not alerts:
+        return "none"
+    alert_ids = [a.id for a in alerts if a.id]
+    reviews = (
+        db.query(SarlaftAuditLog)
+        .filter(
+            SarlaftAuditLog.tenant_id == tenant_id,
+            SarlaftAuditLog.action == "internal_alert_reviewed",
+            SarlaftAuditLog.entity_type == "internal_alert",
+            SarlaftAuditLog.entity_id.in_(alert_ids),
+        )
+        .order_by(SarlaftAuditLog.created_at.desc())
+        .all()
+        if alert_ids
+        else []
+    )
+    decisions: dict[UUID, str] = {}
+    for review in reviews:
+        if not review.entity_id or review.entity_id in decisions:
+            continue
+        meta = review.after_json if isinstance(review.after_json, dict) else {}
+        decision = str(meta.get("decision") or "").strip().lower()
+        if decision:
+            decisions[review.entity_id] = decision
+    if any(a.id not in decisions for a in alerts if a.id):
+        return "open"
+    if any(decisions.get(a.id) == "sospechosa" for a in alerts if a.id):
+        return "sospechosa"
+    if any(decisions.get(a.id) == "justificada" for a in alerts if a.id):
+        return "justificada"
+    return "none"
+
+
+def _manual_check_has_open_ddi(db: Session, *, tenant_id: UUID, row: SarlaftManualCheck) -> bool:
+    """True si hay alerta inusual sin decisión para esta consulta o su caso."""
+    return _manual_check_ddi_status(db, tenant_id=tenant_id, row=row) == "open"
+
+
+def _manual_check_blocks_certificate(db: Session, *, tenant_id: UUID, row: SarlaftManualCheck) -> str | None:
+    status = _manual_check_ddi_status(db, tenant_id=tenant_id, row=row)
+    if status == "open":
+        return "Hay una DDI abierta. Ciérrala (justificada o sospechosa) antes de emitir el certificado."
+    if status == "sospechosa":
+        return "Esta consulta quedó como sospechosa. No se emite certificado; continúe por SIREL."
+    return None
+
+
+def _latest_alert_link_for_check(
+    db: Session, *, tenant_id: UUID, row: SarlaftManualCheck
+) -> tuple[UUID | None, UUID | None]:
+    alerts = _alerts_related_to_manual_check(db, tenant_id=tenant_id, row=row)
+    if not alerts:
+        return None, getattr(row, "source_case_id", None)
+    alert = alerts[0]
+    meta = alert.after_json if isinstance(alert.after_json, dict) else {}
+    linked = getattr(row, "source_case_id", None)
+    raw = str(meta.get("linked_case_id") or "").strip()
+    if raw:
+        try:
+            linked = UUID(raw)
+        except ValueError:
+            pass
+    return alert.id, linked
 
 
 def _latest_alert_for_case(db: Session, tenant_id: UUID, case_id: UUID) -> SarlaftAuditLog | None:
@@ -552,18 +723,13 @@ def _manual_check_response(
     *,
     alert_id: UUID | None = None,
     case_id: UUID | None = None,
+    ddi_status: str = "none",
 ) -> SarlaftManualCheckResponse:
     source_labels, source_coverage = _source_coverage_from_hits(row.hits_json)
     national = national_sources_from_hits(row.hits_json)
     unavailable = national_unavailable_labels(national)
-    has_list_hit = bool(
-        national_hit_count(national)
-        or source_coverage.get("onu")
-        or source_coverage.get("ofac")
-        or source_coverage.get("europea")
-    )
-    display_risk = row.risk_level or "verde"
-    if unavailable and not has_list_hit:
+    display_risk = (row.risk_level or "verde").strip().lower() or "verde"
+    if display_risk not in {"verde", "amarillo", "rojo"}:
         display_risk = "verde"
     concept, action, vinc = manual_consult_concept(
         display_risk,
@@ -588,8 +754,9 @@ def _manual_check_response(
         if unavailable
         else None
     )
-    payload["alert_id"] = alert_id if display_risk != "verde" else None
-    payload["case_id"] = case_id if display_risk != "verde" else None
+    payload["ddi_status"] = ddi_status if ddi_status in {"open", "justificada", "sospechosa"} else "none"
+    payload["alert_id"] = alert_id if display_risk != "verde" or payload["ddi_status"] != "none" else None
+    payload["case_id"] = case_id if display_risk != "verde" or payload["ddi_status"] != "none" else None
     return SarlaftManualCheckResponse(**payload)
 
 
@@ -597,18 +764,37 @@ def _batch_job_response(job: SarlaftBatchJob) -> SarlaftBatchJobResponse:
     return SarlaftBatchJobResponse.model_validate(job)
 
 
-def _batch_row_response(row: SarlaftBatchRow) -> SarlaftBatchRowResponse:
+def _batch_row_response(
+    row: SarlaftBatchRow,
+    *,
+    alert_id: UUID | None = None,
+    ddi_status: str = "none",
+) -> SarlaftBatchRowResponse:
     payload = SarlaftBatchRowResponse.model_validate(row).model_dump()
     payload["source_labels"] = (
         [str(x) for x in row.source_labels_json if isinstance(x, str)]
         if isinstance(row.source_labels_json, list)
         else []
     )
-    payload["source_coverage"] = (
-        {str(k): bool(v) for k, v in row.source_coverage_json.items()}
-        if isinstance(row.source_coverage_json, dict)
-        else {}
+    raw_cov = row.source_coverage_json if isinstance(row.source_coverage_json, dict) else {}
+    coverage = {
+        str(k): bool(v)
+        for k, v in raw_cov.items()
+        if k in {"colombia", "onu", "ofac", "europea", "otras", "incomplete"}
+    }
+    unavailable = raw_cov.get("unavailable")
+    unavailable_list = [str(x) for x in unavailable] if isinstance(unavailable, list) else []
+    concept, _, _ = manual_consult_concept(
+        row.risk_level or "verde",
+        coverage,
+        unavailable=unavailable_list,
     )
+    payload["source_coverage"] = coverage
+    payload["coverage_incomplete"] = bool(raw_cov.get("incomplete") or unavailable_list)
+    payload["unavailable_sources"] = unavailable_list
+    payload["concept_label"] = concept
+    payload["alert_id"] = alert_id
+    payload["ddi_status"] = ddi_status if ddi_status in {"open", "justificada", "sospechosa"} else "none"
     return SarlaftBatchRowResponse(**payload)
 
 
@@ -627,10 +813,13 @@ def _run_batch_job_sync(db: Session, *, job: SarlaftBatchJob, current_user: Usua
     )
     for row in rows:
         try:
+            doc_type_norm = (row.doc_type or "").strip().upper() or None
+            subject_type = resolve_batch_subject_type(row.subject_type, doc_type_norm)
+            row.subject_type = subject_type
             payload = SarlaftManualCheckCreate(
-                subject_type=(row.subject_type or "natural"),
+                subject_type=subject_type,  # type: ignore[arg-type]
                 full_name=(row.full_name or "").strip(),
-                doc_type=(row.doc_type or "").strip() or None,
+                doc_type=doc_type_norm,
                 doc_number=(row.doc_number or "").strip() or None,
                 email=(row.email or "").strip() or None,
                 phone=(row.phone or "").strip() or None,
@@ -644,7 +833,7 @@ def _run_batch_job_sync(db: Session, *, job: SarlaftBatchJob, current_user: Usua
             id_number = doc_number_norm if not is_juridica else None
             tax_number = doc_number_norm if is_juridica else None
             registration_number = doc_number_norm if is_juridica and doc_type_norm != "NIT" else None
-            screening, hits, _, risk_level, _, alert = _run_opensanctions_screening(
+            screening, hits, _, risk_level, _, _ = _run_opensanctions_screening(
                 schema="Company" if is_juridica else "Person",
                 full_name=payload.full_name,
                 document_number=doc_number_norm,
@@ -656,6 +845,42 @@ def _run_batch_job_sync(db: Session, *, job: SarlaftBatchJob, current_user: Usua
                 limit=payload.limit,
             )
             max_score = max((h.score or 0.0) for h in hits) if hits else 0.0
+            national_sources: dict = {}
+            national_hits = 0
+            if doc_number_norm:
+                try:
+                    national_report = consultar_listas_nacionales(
+                        doc_number_norm,
+                        doc_type=doc_type_norm,
+                        subject_type=payload.subject_type,
+                    )
+                    if isinstance(national_report.get("sources"), dict):
+                        national_sources = national_report["sources"]
+                    national_hits = national_hit_count(national_sources)
+                except CoreSoftError as exc:
+                    national_sources = _empty_national_sources(str(exc)[:300])
+            risk_level = classify_combined_risk(os_risk_level=risk_level, national_sources=national_sources)
+            alert = risk_level in {"amarillo", "rojo"}
+            if risk_level == "rojo":
+                max_score = max(max_score, 1.0)
+            stored_hits = build_stored_hits(
+                opensanctions=screening.get("results") if isinstance(screening.get("results"), list) else [],
+                national=national_sources,
+                identity={
+                    "full_name": payload.full_name.strip(),
+                    "doc_type": doc_type_norm or None,
+                    "doc_number": doc_number_norm,
+                    "email": (payload.email or "").strip().lower() or None,
+                    "phone": (payload.phone or "").strip() or None,
+                },
+            )
+            unavailable = national_unavailable_labels(national_sources)
+            source_labels, source_coverage = _source_coverage_from_hits(stored_hits)
+            source_coverage = {
+                **source_coverage,
+                "incomplete": bool(unavailable),
+                "unavailable": unavailable,
+            }
             manual_row = SarlaftManualCheck(
                 tenant_id=current_user.tenant_id,
                 created_by_user_id=current_user.id,
@@ -670,44 +895,48 @@ def _run_batch_job_sync(db: Session, *, job: SarlaftBatchJob, current_user: Usua
                 risk_level=risk_level,
                 risk_score=Decimal(str(round(max_score * 100, 2))),
                 alert=bool(alert),
-                hits_count=len(hits),
-                hits_json=screening.get("results"),
+                hits_count=len(hits) + national_hits,
+                hits_json=stored_hits,
             )
             db.add(manual_row)
             db.flush()
-            source_labels, source_coverage = _source_coverage_from_hits(manual_row.hits_json)
             row.status = "ok"
             row.risk_level = risk_level
-            row.hits_count = len(hits)
+            row.hits_count = len(hits) + national_hits
             row.alert = bool(alert)
             row.source_labels_json = source_labels
             row.source_coverage_json = source_coverage
             row.error_detail = None
             row.created_manual_check_id = manual_row.id
             if risk_level in {"amarillo", "rojo"}:
-                alert_level = "critica" if risk_level == "rojo" else "media"
-                log_sarlaft_event(
+                case_id, _alert_id = _create_screening_case_and_alert(
                     db,
-                    tenant_id=current_user.tenant_id,
-                    actor_user=current_user,
-                    action="internal_alert_generated",
+                    current_user=current_user,
+                    risk_level=risk_level,
+                    risk_score=manual_row.risk_score or Decimal("0"),
+                    subject_type=payload.subject_type,
+                    full_name=payload.full_name.strip(),
+                    doc_type=doc_type_norm or None,
+                    doc_number=doc_number_norm,
+                    email=(payload.email or "").strip().lower() or None,
+                    phone=(payload.phone or "").strip() or None,
+                    source_origin="lote",
+                    rule_code="BATCH_SCREENING",
+                    reason="resultado_consulta_lote",
                     entity_type="batch_row",
                     entity_id=row.id,
-                    after_json={
-                        "source_origin": "lote",
-                        "alert_level": alert_level,
-                        "operation_classification": "operacion_inusual",
-                        "rule_code": "BATCH_SCREENING",
-                        "reason": "resultado_consulta_lote",
-                        "risk_level": risk_level,
-                        "risk_score": str(manual_row.risk_score),
-                        "hits_count": len(hits),
+                    extra_after={
+                        "hits_count": len(hits) + national_hits,
                         "batch_job_id": str(job.id),
                         "batch_row_id": str(row.id),
                         "manual_check_id": str(manual_row.id),
-                        "doc_number": row.doc_number,
                     },
+                    operacion_prefix="LOT",
                 )
+                manual_row.source_case_id = case_id
+                case_row = db.query(SarlaftCase).filter(SarlaftCase.id == case_id).first()
+                if case_row:
+                    case_row.linked_manual_check_id = manual_row.id
             job.success_records += 1
             if risk_level == "rojo":
                 job.rojo_records += 1
@@ -854,9 +1083,13 @@ def screening_opensanctions(
                 detail="Caso SARLAFT no encontrado para aplicar clasificación.",
             )
         max_score = max((h.score or 0.0) for h in hits) if hits else 0.0
-        case.risk_level = risk_level
-        case.risk_score = Decimal(str(round(max_score * 100, 2)))
-        if risk_level == "rojo":
+        case.risk_level = upgrade_risk_level(case.risk_level, risk_level)
+        incoming_score = Decimal(str(round(max_score * 100, 2)))
+        if incoming_score > (case.risk_score or Decimal("0")):
+            case.risk_score = incoming_score
+        if case.risk_level == "rojo":
+            case.status = "in_review"
+        elif risk_level == "amarillo" and (case.status or "open") in {"open", "cleared"}:
             case.status = "in_review"
 
     log_sarlaft_event(
@@ -1131,62 +1364,33 @@ def create_sarlaft_manual_check(
     alert_id = None
     case_id = None
     if row.risk_level in {"amarillo", "rojo"}:
-        alert_level = "critica" if row.risk_level == "rojo" else "media"
-        case = SarlaftCase(
-            tenant_id=current_user.tenant_id,
-            sede_id=getattr(current_user, "sucursal_id", None),
-            operacion_ref=f"MAN-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{str(row.id).split('-')[0].upper()}",
-            status="in_review",
+        case_id, alert_id = _create_screening_case_and_alert(
+            db,
+            current_user=current_user,
             risk_level=row.risk_level,
             risk_score=row.risk_score or Decimal("0"),
-            transaction_amount_cop=Decimal("0"),
-            cash_amount_cop=Decimal("0"),
-            payment_method="otro",
-            created_by_user_id=current_user.id,
-        )
-        db.add(case)
-        db.flush()
-        db.add(
-            SarlaftCaseParty(
-                case_id=case.id,
-                tenant_id=current_user.tenant_id,
-                role="cliente",
-                doc_type=(row.doc_type or "CC").strip()[:20],
-                doc_number=(row.doc_number or f"MAN-{str(row.id)[:8]}").strip()[:40],
-                full_name=(row.full_name or "Consulta manual").strip()[:220],
-                email=row.email,
-                phone=row.phone,
-                metadata_json={"source": "consulta_manual", "manual_check_id": str(row.id)},
-            )
-        )
-        case_id = case.id
-        alert_row = log_sarlaft_event(
-            db,
-            tenant_id=current_user.tenant_id,
-            actor_user=current_user,
-            action="internal_alert_generated",
+            subject_type=row.subject_type,
+            full_name=row.full_name,
+            doc_type=row.doc_type,
+            doc_number=row.doc_number,
+            email=row.email,
+            phone=row.phone,
+            source_origin="manual",
+            rule_code="MANUAL_SCREENING",
+            reason="resultado_consulta_manual",
             entity_type="manual_check",
             entity_id=row.id,
-            after_json={
-                "source_origin": "manual",
-                "alert_level": alert_level,
-                "operation_classification": "operacion_inusual",
-                "rule_code": "MANUAL_SCREENING",
-                "reason": "resultado_consulta_manual",
-                "risk_level": row.risk_level,
-                "risk_score": str(row.risk_score),
-                "hits_count": row.hits_count,
-                "manual_check_id": str(row.id),
-                "linked_case_id": str(case.id),
-                "subject_type": row.subject_type,
-                "doc_number": row.doc_number,
-            },
+            extra_after={"manual_check_id": str(row.id), "hits_count": row.hits_count},
+            operacion_prefix="MAN",
         )
-        db.flush()
-        alert_id = alert_row.id
+        row.source_case_id = case_id
+        case_row = db.query(SarlaftCase).filter(SarlaftCase.id == case_id).first()
+        if case_row:
+            case_row.linked_manual_check_id = row.id
     db.commit()
     db.refresh(row)
-    return _manual_check_response(row, alert_id=alert_id, case_id=case_id)
+    ddi_status = _manual_check_ddi_status(db, tenant_id=current_user.tenant_id, row=row)
+    return _manual_check_response(row, alert_id=alert_id, case_id=case_id, ddi_status=ddi_status)
 
 
 @router.get("/batch/template.csv")
@@ -1229,19 +1433,9 @@ def create_sarlaft_batch_job(
     if not file.filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Archivo inválido para lote.")
     file_bytes = file.file.read()
-    text_data = file_bytes.decode("utf-8", errors="replace")
-    reader = csv.DictReader(io.StringIO(text_data))
-    required_cols = {"subject_type", "full_name", "doc_type", "doc_number", "email", "phone"}
-    if not reader.fieldnames or not required_cols.issubset({(c or "").strip() for c in reader.fieldnames}):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Archivo CSV inválido. Usa la plantilla oficial de lote SARLAFT.",
-        )
-    rows = list(reader)
-    if not rows:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El archivo CSV está vacío.")
-    if len(rows) > 2000:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El lote supera el máximo permitido (2000).")
+    rows, csv_error = parse_sarlaft_batch_csv(file_bytes)
+    if csv_error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=csv_error)
     job = SarlaftBatchJob(
         tenant_id=current_user.tenant_id,
         created_by_user_id=current_user.id,
@@ -1335,7 +1529,24 @@ def list_sarlaft_batch_job_rows(
         .limit(limit)
         .all()
     )
-    return [_batch_row_response(r) for r in rows]
+    out = []
+    for r in rows:
+        alert_id = None
+        ddi_status = "none"
+        if r.created_manual_check_id:
+            check = (
+                db.query(SarlaftManualCheck)
+                .filter(
+                    SarlaftManualCheck.id == r.created_manual_check_id,
+                    SarlaftManualCheck.tenant_id == current_user.tenant_id,
+                )
+                .first()
+            )
+            if check:
+                alert_id, _ = _latest_alert_link_for_check(db, tenant_id=current_user.tenant_id, row=check)
+                ddi_status = _manual_check_ddi_status(db, tenant_id=current_user.tenant_id, row=check)
+        out.append(_batch_row_response(r, alert_id=alert_id, ddi_status=ddi_status))
+    return out
 
 
 @router.get("/batch/jobs/{job_id}/rows.csv")
@@ -1391,18 +1602,28 @@ def download_sarlaft_batch_job_rows_csv(
             "phone",
             "status",
             "risk_level",
+            "concepto",
             "hits_count",
             "alert",
-            "onu",
-            "ofac",
-            "europea",
-            "colombia",
+            "hit_onu",
+            "hit_ofac",
+            "hit_europea",
+            "colombia_completa",
+            "consulta_incompleta",
+            "fuentes_caidas",
             "error_detail",
             "manual_check_id",
         ]
     )
     for r in rows:
         coverage = r.source_coverage_json if isinstance(r.source_coverage_json, dict) else {}
+        unavailable = coverage.get("unavailable")
+        unavailable_list = [str(x) for x in unavailable] if isinstance(unavailable, list) else []
+        concept, _, _ = manual_consult_concept(
+            r.risk_level or "verde",
+            {str(k): bool(v) for k, v in coverage.items() if k != "unavailable"},
+            unavailable=unavailable_list,
+        )
         writer.writerow(
             [
                 r.row_index,
@@ -1414,12 +1635,15 @@ def download_sarlaft_batch_job_rows_csv(
                 r.phone or "",
                 r.status,
                 r.risk_level or "",
+                concept,
                 r.hits_count,
                 "si" if r.alert else "no",
                 "si" if bool(coverage.get("onu")) else "no",
                 "si" if bool(coverage.get("ofac")) else "no",
                 "si" if bool(coverage.get("europea")) else "no",
                 "si" if bool(coverage.get("colombia")) else "no",
+                "si" if bool(coverage.get("incomplete") or unavailable_list) else "no",
+                "; ".join(unavailable_list),
                 r.error_detail or "",
                 str(r.created_manual_check_id) if r.created_manual_check_id else "",
             ]
@@ -1443,7 +1667,7 @@ def process_pending_intercda_signals(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="No tienes permisos para procesar la cola inter-CDA.",
         )
-    processed = process_due_intercda_jobs(db, limit=limit)
+    processed = process_due_intercda_jobs(db, limit=limit, tenant_id=current_user.tenant_id)
     log_sarlaft_event(
         db,
         tenant_id=current_user.tenant_id,
@@ -1467,7 +1691,7 @@ def process_pending_national_screenings(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="No tienes permisos para procesar la cola de listas nacionales.",
         )
-    processed = process_due_national_jobs(db, limit=limit)
+    processed = process_due_national_jobs(db, limit=limit, tenant_id=current_user.tenant_id)
     log_sarlaft_event(
         db,
         tenant_id=current_user.tenant_id,
@@ -1498,6 +1722,12 @@ def download_sarlaft_manual_check_certificate(
     )
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Consulta manual SARLAFT no encontrada.")
+    cert_block = _manual_check_blocks_certificate(db, tenant_id=current_user.tenant_id, row=row)
+    if cert_block:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=cert_block,
+        )
 
     tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
     if not tenant:
@@ -1645,35 +1875,19 @@ def list_sarlaft_manual_checks(
     if risk_level:
         q = q.filter(SarlaftManualCheck.risk_level == risk_level.strip().lower())
     rows = q.limit(limit).all()
-    links: dict[UUID, tuple[UUID | None, UUID | None]] = {}
-    ids = [r.id for r in rows]
-    if ids:
-        alerts = (
-            db.query(SarlaftAuditLog)
-            .filter(
-                SarlaftAuditLog.tenant_id == current_user.tenant_id,
-                SarlaftAuditLog.action == "internal_alert_generated",
-                SarlaftAuditLog.entity_id.in_(ids),
+    out = []
+    for r in rows:
+        alert_id, case_id = _latest_alert_link_for_check(db, tenant_id=current_user.tenant_id, row=r)
+        ddi_status = _manual_check_ddi_status(db, tenant_id=current_user.tenant_id, row=r)
+        out.append(
+            _manual_check_response(
+                r,
+                alert_id=alert_id,
+                case_id=case_id or getattr(r, "source_case_id", None),
+                ddi_status=ddi_status,
             )
-            .order_by(SarlaftAuditLog.created_at.desc())
-            .all()
         )
-        for alert in alerts:
-            if not alert.entity_id or alert.entity_id in links:
-                continue
-            meta = alert.after_json if isinstance(alert.after_json, dict) else {}
-            linked = None
-            raw = str(meta.get("linked_case_id") or "").strip()
-            if raw:
-                try:
-                    linked = UUID(raw)
-                except ValueError:
-                    linked = None
-            links[alert.entity_id] = (alert.id, linked)
-    return [
-        _manual_check_response(r, alert_id=(links.get(r.id) or (None, None))[0], case_id=(links.get(r.id) or (None, None))[1])
-        for r in rows
-    ]
+    return out
 
 
 @public_router.get("/manual-checks/certificate/v/{tenant_slug}/{certificate_code}")
@@ -2283,6 +2497,13 @@ def decide_sarlaft_internal_alert(
     )
     if not alert_row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alerta interna SARLAFT no encontrada.")
+
+    existing_review = _latest_alert_review(db, current_user.tenant_id, alert_row.id)
+    if existing_review:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Esta DDI ya fue cerrada. No se puede volver a decidir.",
+        )
 
     meta = alert_row.after_json if isinstance(alert_row.after_json, dict) else {}
     source_origin = str(meta.get("source_origin") or "").strip().lower() or "caso"

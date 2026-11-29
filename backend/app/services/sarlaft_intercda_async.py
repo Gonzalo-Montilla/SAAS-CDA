@@ -36,15 +36,16 @@ def enqueue_intercda_job(
     return row
 
 
-def process_due_intercda_jobs(db: Session, *, limit: int = 200) -> int:
+def process_due_intercda_jobs(db: Session, *, limit: int = 200, tenant_id: UUID | None = None) -> int:
     now = datetime.utcnow()
+    q = db.query(SarlaftIntercdaJob).filter(
+        SarlaftIntercdaJob.status.in_(["queued", "retry"]),
+        SarlaftIntercdaJob.next_run_at <= now,
+    )
+    if tenant_id:
+        q = q.filter(SarlaftIntercdaJob.tenant_id == tenant_id)
     jobs = (
-        db.query(SarlaftIntercdaJob)
-        .filter(
-            SarlaftIntercdaJob.status.in_(["queued", "retry"]),
-            SarlaftIntercdaJob.next_run_at <= now,
-        )
-        .order_by(SarlaftIntercdaJob.next_run_at.asc(), SarlaftIntercdaJob.created_at.asc())
+        q.order_by(SarlaftIntercdaJob.next_run_at.asc(), SarlaftIntercdaJob.created_at.asc())
         .limit(max(1, int(limit)))
         .all()
     )

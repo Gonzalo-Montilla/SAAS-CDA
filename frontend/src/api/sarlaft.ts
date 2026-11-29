@@ -292,6 +292,7 @@ export const sarlaftApi = {
     formData.append('dataset', params.dataset);
     const response = await apiClient.post<SarlaftBatchJob>('/sarlaft/batch/jobs', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
     });
     return response.data;
   },

@@ -3,78 +3,115 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Manual corto SARLAFT - CDASOFT</title>
+  <title>Manual corto SARLAFT — CDASOFT</title>
   <style>
     body {
-      font-family: Arial, sans-serif;
+      font-family: Arial, Helvetica, sans-serif;
       margin: 0;
       padding: 22px;
       color: #0f172a;
       background: #f8fafc;
-      line-height: 1.45;
+      line-height: 1.5;
     }
     .card {
-      max-width: 900px;
+      max-width: 880px;
       margin: 0 auto;
       background: #fff;
       border: 1px solid #e2e8f0;
       border-radius: 12px;
-      padding: 20px;
+      padding: 22px 24px;
       box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
     }
-    h1 { margin: 0 0 8px; color: #0b2447; font-size: 22px; }
-    h2 { margin: 18px 0 8px; color: #0b2447; font-size: 17px; }
+    h1 { margin: 0 0 6px; color: #0b2447; font-size: 22px; }
+    h2 { margin: 18px 0 8px; color: #0b2447; font-size: 16px; }
+    p, li { font-size: 14px; }
     p { margin: 0 0 8px; }
+    .lead { color: #475569; margin-bottom: 14px; }
     ul { margin: 0 0 10px 18px; padding: 0; }
-    .note {
+    ol { margin: 0 0 10px 20px; padding: 0; }
+    .semaforo { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+    .pill {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .verde { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+    .amarillo { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+    .rojo { background: #fff1f2; color: #9f1239; border: 1px solid #fecdd3; }
+    .note, .ok {
       border-left: 4px solid #1d4ed8;
       background: #eff6ff;
       padding: 10px 12px;
       border-radius: 6px;
       color: #1e3a8a;
       margin: 10px 0;
+      font-size: 14px;
     }
+    .ok { border-left-color: #059669; background: #ecfdf5; color: #065f46; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Manual corto SARLAFT (operacion diaria)</h1>
-    <p>Guia rapida para Oficial de Cumplimiento en jornada operativa.</p>
+    <h1>Manual corto SARLAFT</h1>
+    <p class="lead">Para el oficial de cumplimiento del CDA. Lo que hay que hacer en el día a día, sin tecnicismos.</p>
 
-    <h2>1) ¿Donde miro primero?</h2>
+    <div class="ok">
+      La venta en Caja <strong>nunca se detiene</strong>. Si hay un hallazgo, el cajero avisa y el cliente sigue. Usted evalúa después.
+    </div>
+
+    <h2>Semáforo (en una frase)</h2>
+    <div class="semaforo">
+      <span class="pill verde">VERDE — certificado</span>
+      <span class="pill amarillo">AMARILLO — DDI</span>
+      <span class="pill rojo">ROJO — DDI (y SIREL si es ONU/OFAC)</span>
+    </div>
+    <p>Si una lista no respondió, eso <strong>no es un hallazgo</strong>. Reconsulte más tarde. El semáforo no baja por una fuente caída.</p>
+
+    <h2>1) Empiece por Alertas</h2>
+    <ol>
+      <li>Abra la pestaña <strong>Alertas</strong>.</li>
+      <li>Deje encendido <strong>Solo alertas accionables</strong> para ver lo que aún no ha decidido.</li>
+      <li>En cada fila use <strong>Evaluar alerta (DDI)</strong>. Ya no necesita “Crear caso”: consulta, lote y caja lo abren solos.</li>
+    </ol>
+
+    <h2>2) Cómo cierra una DDI</h2>
     <ul>
-      <li>Ir a <strong>Alertas internas</strong> (bandeja centralizada).</li>
-      <li>Filtrar por prioridad y revisar pendientes.</li>
+      <li><strong>Justificada:</strong> hay explicación y soporte. Se cierra. Luego puede emitir certificado si el concepto lo permite.</li>
+      <li><strong>Sospechosa:</strong> no quedó explicada. Pasa a <strong>SIREL</strong> para el ROS. No emita certificado.</li>
+    </ul>
+    <p>Inusual no es lo mismo que sospechosa. Solo la decisión <strong>sospechosa</strong> va a SIREL.</p>
+
+    <h2>3) Consulta de una persona o empresa</h2>
+    <ol>
+      <li>Pestaña <strong>Consultas</strong>: documento → Buscar identidad → Consultar listas.</li>
+      <li>Verde: <strong>Emitir certificado</strong>.</li>
+      <li>Amarillo o rojo: <strong>Abrir DDI</strong>. El certificado queda bloqueado mientras la DDI esté abierta.</li>
+      <li>Si la DDI queda <strong>justificada</strong>, ya puede emitir certificado. Si queda <strong>sospechosa</strong>, vaya a SIREL; no hay certificado.</li>
+    </ol>
+    <p>El historial de consultas nace plegado para no llenar la pantalla. Ábralo cuando necesite un certificado o una DDI anterior.</p>
+
+    <h2>4) Lote CSV</h2>
+    <ul>
+      <li>Misma consulta que la manual, fila por fila.</li>
+      <li>Verde: botón <strong>Certificado</strong>.</li>
+      <li>Coincidencia: <strong>Ir a DDI</strong> abre la entrevista de esa fila.</li>
+      <li>Si Excel guarda el archivo raro, igual se puede procesar. Lo más estable sigue siendo CSV UTF-8.</li>
     </ul>
 
-    <h2>2) ¿Que hacer con cada origen?</h2>
-    <ul>
-      <li><strong>CASO</strong>: abrir detalle y diligenciar DDI.</li>
-      <li><strong>MANUAL/LOTE</strong>: si requiere seguimiento formal, usar <strong>Crear caso</strong>.</li>
-    </ul>
+    <h2>5) Si el cajero avisó</h2>
+    <p>En Caja el cobro ya quedó. Usted busca la placa o el documento en <strong>Casos</strong> o <strong>Alertas</strong> y hace la DDI. Si pagó otra persona, esa parte también queda en el caso.</p>
 
-    <h2>3) Decisiones DDI (origen CASO)</h2>
-    <ul>
-      <li><strong>Justificada</strong>: se cierra como inusual justificada.</li>
-      <li><strong>Sospechosa</strong>: pasa a flujo ROS y se gestiona en SIREL/UIAF.</li>
-    </ul>
-
-    <h2>4) Reporte en SIREL/UIAF</h2>
-    <ul>
-      <li>Generar/usar pre-ROS.</li>
-      <li>Radicar en SIREL.</li>
-      <li>Registrar radicado + URL evidencia obligatoria.</li>
-    </ul>
-
-    <h2>5) Checklist de cierre</h2>
-    <ul>
-      <li>DDI completa y coherente.</li>
-      <li>Soportes cargados.</li>
-      <li>Si aplica ROS: radicado + evidencia disponibles.</li>
-    </ul>
+    <h2>6) SIREL (solo sospechosas)</h2>
+    <ol>
+      <li>Copie o descargue el pre-ROS.</li>
+      <li>Radique en el portal SIREL (fuera de CDASOFT).</li>
+      <li>Regrese y marque reportado con <strong>radicado</strong> y <strong>enlace de evidencia</strong>.</li>
+    </ol>
 
     <div class="note">
-      Recordatorio: el motor interno permanece activo siempre, incluso si la API externa esta inactiva.
+      El motor interno del CDA (efectivo alto, frecuencia de trámites, etc.) trabaja siempre, aunque el interruptor de API externa esté inactivo.
     </div>
   </div>
 </body>

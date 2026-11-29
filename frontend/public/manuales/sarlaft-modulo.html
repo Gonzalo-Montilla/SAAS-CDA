@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Manual de uso SARLAFT - CDASOFT</title>
+  <title>Manual de uso SARLAFT — CDASOFT</title>
   <style>
     body {
-      font-family: Arial, sans-serif;
+      font-family: Arial, Helvetica, sans-serif;
       margin: 0;
       padding: 24px;
       color: #0f172a;
@@ -14,132 +14,274 @@
       line-height: 1.5;
     }
     .card {
-      max-width: 980px;
+      max-width: 920px;
       margin: 0 auto;
       background: #ffffff;
       border: 1px solid #e2e8f0;
       border-radius: 12px;
-      padding: 24px;
+      padding: 26px 28px;
       box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08);
     }
-    h1, h2 {
-      margin: 0 0 12px;
-      color: #0b2447;
-    }
-    h1 { font-size: 24px; }
-    h2 { font-size: 18px; margin-top: 22px; }
+    h1, h2, h3 { color: #0b2447; }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    h2 { font-size: 17px; margin: 26px 0 10px; }
+    h3 { font-size: 15px; margin: 16px 0 8px; }
+    p, li, td { font-size: 14px; }
     p { margin: 0 0 10px; }
-    ul {
-      margin: 0 0 12px 18px;
-      padding: 0;
-    }
-    .note {
+    .lead { color: #475569; margin-bottom: 14px; }
+    ul, ol { margin: 0 0 12px 18px; padding: 0; }
+    .note, .warn, .ok {
       border-left: 4px solid #1d4ed8;
       background: #eff6ff;
       padding: 10px 12px;
       border-radius: 6px;
-      margin: 10px 0;
+      margin: 12px 0;
       color: #1e3a8a;
+      font-size: 14px;
     }
     .warn {
-      border-left: 4px solid #b45309;
+      border-left-color: #b45309;
       background: #fffbeb;
-      padding: 10px 12px;
-      border-radius: 6px;
-      margin: 10px 0;
       color: #92400e;
+    }
+    .ok {
+      border-left-color: #059669;
+      background: #ecfdf5;
+      color: #065f46;
     }
     table {
       width: 100%;
       border-collapse: collapse;
-      margin-top: 10px;
-      font-size: 14px;
+      margin: 8px 0 14px;
+      font-size: 13px;
     }
     th, td {
       border: 1px solid #cbd5e1;
-      padding: 8px;
+      padding: 8px 10px;
       text-align: left;
       vertical-align: top;
     }
-    th {
-      background: #f1f5f9;
-      color: #0f172a;
+    th { background: #f1f5f9; color: #0f172a; }
+    .pill {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 2px 8px;
+      font-size: 11px;
+      font-weight: 700;
     }
+    .verde { background: #ecfdf5; color: #065f46; }
+    .amarillo { background: #fffbeb; color: #92400e; }
+    .rojo { background: #fff1f2; color: #9f1239; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Manual de uso - Modulo SARLAFT</h1>
-    <p>Este manual orienta al Oficial de Cumplimiento en la operacion diaria del modulo SARLAFT en CDASOFT.</p>
+    <h1>Manual de uso — Módulo SARLAFT</h1>
+    <p class="lead">
+      Guía del oficial de cumplimiento en CDASOFT. El módulo ayuda a consultar listas, documentar la debida diligencia
+      y dejar trazabilidad. No reemplaza el portal SIREL ni las obligaciones de Supertransporte.
+    </p>
 
-    <h2>1) Objetivo del modulo</h2>
-    <p>Detectar, documentar y gestionar alertas de riesgo LA/FT sin bloquear la operacion comercial del CDA.</p>
+    <div class="ok">
+      Regla de oro: <strong>Caja no frena la fila</strong>. El cobro queda, el cliente sigue, el oficial evalúa.
+    </div>
 
-    <h2>2) Pestañas del modulo</h2>
+    <h2>1. Quién hace qué</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Persona</th>
+          <th>Qué hace en CDASOFT</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Cajero</td>
+          <td>
+            Cobra como siempre. Si el sistema pinta amarillo o rojo, ve un aviso
+            <strong>Avisa al oficial</strong> y pulsa Entendido. Si paga otra persona, marca esa casilla
+            (tipo, documento y nombre). No consulta listas a mano y no emite certificados.
+          </td>
+        </tr>
+        <tr>
+          <td>Oficial de cumplimiento</td>
+          <td>
+            Consultas, lotes, alertas, DDI, certificados y, si aplica, SIREL.
+            Es el único que cierra una alerta y firma un certificado de listas.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>2. Semáforo</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Color</th>
+          <th>Concepto que verá</th>
+          <th>Qué hacer</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="pill verde">VERDE</span></td>
+          <td>FAVORABLE</td>
+          <td>Puede emitir el certificado de listas consultadas.</td>
+        </tr>
+        <tr>
+          <td><span class="pill amarillo">AMARILLO</span></td>
+          <td>REQUIERE DDI</td>
+          <td>Abra la debida diligencia intensificada. No certifique hasta cerrarla.</td>
+        </tr>
+        <tr>
+          <td><span class="pill rojo">ROJO</span></td>
+          <td>RECHAZADO / DDI (o ESCALAR si hay ONU/OFAC)</td>
+          <td>
+            DDI. Si hay coincidencia en ONU o OFAC (Clinton), valore ROS en SIREL.
+            No certifique con DDI abierta.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p>
+      El semáforo <strong>nunca baja</strong> (un verde no “limpia” un rojo anterior).
+      Si Policía, Procuraduría o Contraloría no responden, el recuadro dice
+      <strong>Consulta incompleta — no es un hallazgo</strong>. Reconsulte en 15–30 minutos.
+    </p>
+
+    <h2>3. Pestañas</h2>
     <table>
       <thead>
         <tr>
           <th>Pestaña</th>
-          <th>Uso principal</th>
+          <th>Para qué sirve</th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td>Resumen</td>
-          <td>KPIs y atajos de navegacion.</td>
+          <td>Números del día: alertas, críticas, casos, consultas y SIREL pendientes. Pulse una tarjeta para ir allá.</td>
         </tr>
         <tr>
-          <td>Alertas internas</td>
-          <td>Bandeja centralizada de alertas de origen CASO, MANUAL y LOTE.</td>
+          <td>Expediente</td>
+          <td>Hoja de vida por documento: casos, alertas, consultas y certificados de esa persona o empresa.</td>
+        </tr>
+        <tr>
+          <td>Alertas</td>
+          <td>
+            Bandeja de trabajo. Aquí se hace la DDI.
+            Origen Caja, consulta o lote: use <strong>Evaluar alerta (DDI)</strong> y <strong>Ver caso</strong>.
+          </td>
         </tr>
         <tr>
           <td>Casos</td>
-          <td>Expedientes SARLAFT del flujo operativo diario (recepcion -> cobro).</td>
+          <td>
+            Expedientes (cobro, consulta o lote). Bandeja corta y plegable; despliegue la fila para placa, monto y efectivo.
+            “Ver detalle” abre el expediente. El registro manual de contingencia solo si Caja falló.
+          </td>
         </tr>
         <tr>
-          <td>Consultas manuales</td>
-          <td>Screening individual de terceros (proveedores, colaboradores, etc.).</td>
+          <td>Consultas</td>
+          <td>
+            Una persona o empresa: identidad, listas y certificado.
+            El historial nace plegado para no llenar la pantalla.
+          </td>
         </tr>
         <tr>
-          <td>Consulta por lotes</td>
-          <td>Screening masivo por CSV con detalle y exportacion de resultados.</td>
+          <td>Lotes</td>
+          <td>Mismo criterio que Consultas, en CSV. Verde → Certificado. Coincidencia → Ir a DDI.</td>
         </tr>
         <tr>
-          <td>SIREL/UIAF</td>
-          <td>Gestion de reporte ROS para casos sospechosos.</td>
+          <td>SIREL</td>
+          <td>Solo casos que usted marcó como <strong>sospechosos</strong>. Pre-ROS, plantilla y radicado.</td>
         </tr>
       </tbody>
     </table>
 
-    <h2>3) Flujo recomendado de gestion</h2>
+    <h2>4. Qué listas se consultan</h2>
+    <p>En consulta manual, lote y (si la API está activa) cobro de Caja:</p>
     <ul>
-      <li>Revisar alertas en <strong>Alertas internas</strong> y filtrar accionables.</li>
-      <li>Para origen CASO, usar <strong>Evaluar alerta (DDI)</strong> y definir: justificada o sospechosa.</li>
-      <li>Para origen MANUAL/LOTE, crear caso cuando se requiera formalizar seguimiento.</li>
-      <li>Si una alerta queda como sospechosa, gestionar reporte en <strong>SIREL/UIAF</strong>.</li>
+      <li>Policía Nacional (antecedentes)</li>
+      <li>Procuraduría (antecedentes)</li>
+      <li>Contraloría (boletín de responsables fiscales)</li>
+      <li>ONU (sanciones)</li>
+      <li>OFAC (Clinton)</li>
+      <li>Listas europeas (UE / Reino Unido)</li>
+    </ul>
+    <p>
+      NIT se trata como <strong>persona jurídica</strong>. CC, CE y pasaporte, como persona natural.
+      En Caja, si el pago es mixto, el motor de efectivo solo mira la porción en <strong>efectivo</strong>
+      (tarjeta o transferencia no cuentan como efectivo para el umbral).
+    </p>
+
+    <h2>5. Caja (lo que usted debe saber)</h2>
+    <ol>
+      <li>El cobro se registra aunque OpenSanctions o las listas nacionales tarden o fallen.</li>
+      <li>Si hay hallazgo inmediato, el cajero ve el aviso en ámbar (medio) o rojo (crítico).</li>
+      <li>Si las listas nacionales responden después, el mismo aviso puede aparecer unos segundos más tarde. El cliente ya puede seguir.</li>
+      <li>Usted encuentra el caso por placa (VEH-…) o por documento en Casos / Alertas / Expediente.</li>
+      <li>Desde un caso <strong>verde</strong> puede emitir el certificado de listas ligado al cobro. Si hay DDI abierta, el sistema lo bloquea.</li>
+    </ol>
+
+    <h2>6. Consulta paso a paso</h2>
+    <ol>
+      <li>Tipo de sujeto (natural o jurídica) y documento. Pulse <strong>Buscar identidad</strong>.</li>
+      <li>Si la ficha no aparece, escriba el nombre y continúe: las listas se consultan igual.</li>
+      <li>Revise el círculo de color, la tabla de fuentes y el texto de recomendación.</li>
+      <li>Verde: <strong>Emitir certificado</strong> (PDF con código y QR de verificación).</li>
+      <li>Amarillo o rojo: <strong>Abrir DDI</strong>. Si ya es sospechosa, el botón lleva a SIREL.</li>
+    </ol>
+    <div class="warn">
+      No se emite certificado mientras exista una DDI abierta. Si la cierra como <strong>justificada</strong>, puede emitir el certificado.
+      Si la cierra como <strong>sospechosa</strong>, no hay certificado: el siguiente paso es SIREL.
+    </div>
+
+    <h2>7. Lotes</h2>
+    <ul>
+      <li>Descargue la plantilla CSV (tipo de sujeto, nombre, documento, correo, teléfono).</li>
+      <li>Máximo 2.000 filas. Un lote de 10 personas tarda unos 2 minutos; uno grande puede tardar varios minutos.</li>
+      <li>Excel: lo recomendado es CSV UTF-8. Si el archivo queda en UTF-7 o con punto y coma, el sistema también lo lee.</li>
+      <li>Verde: <strong>Certificado</strong>. Coincidencia: <strong>Ir a DDI</strong> abre esa entrevista.</li>
+      <li>Cada fila riesgosa abre sola un caso (prefijo LOT-) y una alerta con DDI. No use “Crear caso”.</li>
+    </ul>
+
+    <h2>8. Debida diligencia intensificada (DDI)</h2>
+    <p>
+      Es la entrevista y el soporte que deja constancia de por qué el trámite sigue o por qué se reporta.
+      Complete origen de fondos, actividad económica, coherencia del pago y conclusión oficial.
+    </p>
+    <ul>
+      <li><strong>Justificada:</strong> operación inusual con explicación. Queda cerrada. No va a SIREL.</li>
+      <li><strong>Sospechosa:</strong> no se logró justificar. Va a la bandeja SIREL para el ROS.</li>
+    </ul>
+    <p>La venta del CDA no se anula al decidir. La DDI es del oficial, no del cajero.</p>
+
+    <h2>9. SIREL / ROS</h2>
+    <ol>
+      <li>En SIREL, copie o descargue el pre-ROS y la plantilla de expediente.</li>
+      <li>Radique en el portal de la UIAF (SIREL), fuera de CDASOFT.</li>
+      <li>Vuelva y pulse <strong>Marcar reportado</strong>: número de radicado y URL de evidencia son obligatorios.</li>
+    </ol>
+    <p>CDASOFT no envía el ROS por usted. Guarda la evidencia de que usted lo radicó.</p>
+
+    <h2>10. API externa</h2>
+    <p>
+      El interruptor <strong>API externa</strong> enciende las consultas automáticas a listas (identidad, nacionales, sanciones)
+      en Caja y en el módulo. El <strong>motor interno</strong> (efectivo, frecuencia de trámites, umbral) sigue activo
+      aunque la API esté inactiva. En modo inactivo, el oficial consulta desde Consultas o Lotes.
+    </p>
+
+    <h2>11. Checklist de cierre</h2>
+    <ul>
+      <li>Alertas accionables en cero (o con plan de seguimiento fechado).</li>
+      <li>DDI completa, coherente y con soportes.</li>
+      <li>Certificados solo en verde o con DDI ya cerrada como justificada.</li>
+      <li>Si hubo sospechosa: radicado SIREL + enlace de evidencia en el expediente.</li>
     </ul>
 
     <div class="note">
-      El motor interno SARLAFT permanece activo de forma continua, independiente de la API externa.
-    </div>
-
-    <h2>4) Reporte SIREL/UIAF</h2>
-    <ul>
-      <li>Usar pre-ROS para preparar informacion.</li>
-      <li>Radicar en SIREL y registrar radicado + URL evidencia obligatoria.</li>
-      <li>Guardar soporte en expediente interno.</li>
-    </ul>
-
-    <h2>5) Checklist de cierre por caso sospechoso</h2>
-    <ul>
-      <li>DDI completa (origen fondos, soporte actividad, entrevista, referencias).</li>
-      <li>Decision oficial registrada.</li>
-      <li>Radicado SIREL documentado cuando aplique ROS.</li>
-      <li>Evidencia de cargue disponible y trazable.</li>
-    </ul>
-
-    <div class="warn">
-      Este modulo apoya la debida diligencia. No reemplaza obligaciones regulatorias externas ni consultas oficiales exigidas por norma.
+      Norma de referencia para el CDA: Supertransporte Resolución 2328 de 2025 y Circular Única, Título VI.
+      Este software documenta la diligencia; la decisión de reportar es del oficial.
     </div>
   </div>
 </body>

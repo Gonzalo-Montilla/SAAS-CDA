@@ -73,14 +73,27 @@ from app.models.sucursal import Sucursal
 from app.models.sarlaft_profile import SarlaftProfile
 from app.models.sarlaft_case import SarlaftCase
 from app.models.sarlaft_case_party import SarlaftCaseParty
+from app.models.sarlaft_manual_check import SarlaftManualCheck
 from app.integrations.opensanctions import OpenSanctionsError, open_sanctions_match
 from app.services.sarlaft_audit import log_sarlaft_event
 from app.services.sarlaft_internal_alert_engine import (
+    _recent_rule_exists,
     evaluate_unusual_operation_rules,
 )
 from app.services.sarlaft_intercda_async import enqueue_intercda_job
-from app.services.sarlaft_national_async import enqueue_national_screening_job
-from app.services.sarlaft_hits import risk_from_engine_alerts, upgrade_risk_level
+from app.services.sarlaft_national_async import (
+    enqueue_national_screening_job,
+    process_national_jobs_for_case,
+)
+from app.models.sarlaft_national_job import SarlaftNationalJob
+from app.services.sarlaft_hits import (
+    build_stored_hits,
+    cash_amount_for_sarlaft,
+    risk_from_engine_alerts,
+    subject_type_from_doc,
+    upgrade_risk_level,
+    usable_doc_number,
+)
 from app.utils.email import (
     enviar_email,
     enviar_email_con_adjuntos,
@@ -130,6 +143,7 @@ from app.schemas.vehiculo import (
     VehiculoCobro,
     CambiarMetodoPagoRequest,
     VehiculoResponse,
+    SarlaftCajaFollowupResponse,
     VehiculoCobradoHoyResponse,
     VehiculoPendienteCajaResponse,
     VehiculosPendientes,
@@ -2176,6 +2190,18 @@ def _classify_sarlaft_recepcion(
     return ("verde", "open")
 
 
+def _empty_sarlaft_cobro_result() -> dict:
+    return {
+        "alerts_generated": 0,
+        "requires_officer_review": False,
+        "alert_messages": [],
+        "case_id": None,
+        "manual_check_id": None,
+        "national_pending": False,
+        "risk_level": "verde",
+    }
+
+
 def _upsert_sarlaft_en_cobro(
     *,
     db: Session,
@@ -2186,10 +2212,13 @@ def _upsert_sarlaft_en_cobro(
     payment_method: str,
     transaction_amount_cop: Decimal,
     cash_amount_cop: Decimal,
+    pagador_nombre: str | None = None,
+    pagador_doc_type: str | None = None,
+    pagador_doc_number: str | None = None,
 ) -> dict:
     # Solo opera cuando el tenant tiene SARLAFT habilitado.
     if not bool(getattr(tenant, "sarlaft_enabled", False)):
-        return {"alerts_generated": 0, "requires_officer_review": False, "alert_messages": []}
+        return _empty_sarlaft_cobro_result()
 
     alerts_generated = 0
     alert_messages: list[str] = []
@@ -2206,7 +2235,7 @@ def _upsert_sarlaft_en_cobro(
             enabled=True,
             mode=(getattr(tenant, "sarlaft_mode", None) or "manual"),
             cash_threshold_cop=Decimal("0"),
-            api_trigger_mode="all",
+            api_trigger_mode="risk_only",
             api_fallback_to_manual=True,
         )
         db.add(profile)
@@ -2285,6 +2314,37 @@ def _upsert_sarlaft_en_cobro(
         metadata["tipo_vehiculo"] = vehiculo.tipo_vehiculo
         party.metadata_json = metadata
 
+    pagador_name = (pagador_nombre or "").strip()
+    pagador_doc = (pagador_doc_number or "").strip()
+    pagador_tipo = (pagador_doc_type or "").strip().upper() or "CC"
+    cliente_doc = (party.doc_number or "").strip()
+    pagador_party = None
+    if pagador_name and pagador_doc and pagador_doc != cliente_doc:
+        pagador_party = (
+            db.query(SarlaftCaseParty)
+            .filter(
+                SarlaftCaseParty.case_id == case.id,
+                SarlaftCaseParty.tenant_id == current_user.tenant_id,
+                SarlaftCaseParty.role == "pagador",
+            )
+            .first()
+        )
+        if not pagador_party:
+            pagador_party = SarlaftCaseParty(
+                case_id=case.id,
+                tenant_id=current_user.tenant_id,
+                role="pagador",
+                doc_type=pagador_tipo[:20],
+                doc_number=pagador_doc[:40],
+                full_name=pagador_name[:220],
+                metadata_json={"source": "caja_cobro"},
+            )
+            db.add(pagador_party)
+        else:
+            pagador_party.doc_type = pagador_tipo[:20]
+            pagador_party.doc_number = pagador_doc[:40]
+            pagador_party.full_name = pagador_name[:220]
+
     log_sarlaft_event(
         db,
         tenant_id=current_user.tenant_id,
@@ -2305,7 +2365,9 @@ def _upsert_sarlaft_en_cobro(
 
     # Si el perfil está deshabilitado, conservamos trazabilidad (caso/parte/log) pero no ejecutamos screening.
     if not bool(profile.enabled):
-        return {"alerts_generated": 0, "requires_officer_review": False, "alert_messages": []}
+        result = _empty_sarlaft_cobro_result()
+        result["case_id"] = case.id
+        return result
 
     extra_parties = (
         db.query(SarlaftCaseParty)
@@ -2336,10 +2398,12 @@ def _upsert_sarlaft_en_cobro(
             entity_type="alert",
             entity_id=case.id,
             after_json={
+                "source_origin": "caso",
                 "alert_level": str(ra.get("alert_level") or "media"),
                 "operation_classification": str(ra.get("operation_classification") or "operacion_inusual"),
                 "rule_code": str(ra.get("rule_code") or "N/A"),
                 "reason": str(ra.get("reason") or "motor_interno"),
+                "linked_case_id": str(case.id),
                 "message": str(ra.get("message") or ""),
                 "window_days": int(ra.get("window_days") or 0),
                 "metrics": ra.get("metrics") if isinstance(ra.get("metrics"), dict) else {},
@@ -2384,35 +2448,38 @@ def _upsert_sarlaft_en_cobro(
             after_json={"source_case_id": str(case.id)},
         )
 
-    # Si no está en modo API, dejamos el caso para revisión manual posterior.
-    if (profile.mode or "").strip().lower() != "api":
+    def _cobro_result(*, national_pending: bool = False, manual_check_id=None) -> dict:
         return {
             "alerts_generated": alerts_generated,
             "requires_officer_review": alerts_generated > 0,
             "alert_messages": alert_messages,
+            "case_id": case.id,
+            "manual_check_id": manual_check_id,
+            "national_pending": national_pending,
+            "risk_level": case.risk_level,
         }
 
+    # Si no está en modo API, dejamos el caso para revisión manual posterior.
+    if (profile.mode or "").strip().lower() != "api":
+        return _cobro_result()
+
     trigger_mode = (profile.api_trigger_mode or "all").strip().lower()
-    if trigger_mode == "on_demand":
+    if trigger_mode == "on_demand" or (trigger_mode == "risk_only" and alerts_generated == 0):
         log_sarlaft_event(
             db,
             tenant_id=current_user.tenant_id,
             actor_user=current_user,
-            action="auto_screening_skipped_on_demand",
+            action="auto_screening_skipped_on_demand" if trigger_mode == "on_demand" else "auto_screening_skipped_risk_only",
             entity_type="case",
             entity_id=case.id,
             after_json={
-                "reason": "profile_api_trigger_mode_on_demand",
+                "reason": f"profile_api_trigger_mode_{trigger_mode}",
                 "payment_method": case.payment_method,
                 "transaction_amount_cop": str(case.transaction_amount_cop),
                 "cash_amount_cop": str(case.cash_amount_cop),
             },
         )
-        return {
-            "alerts_generated": alerts_generated,
-            "requires_officer_review": alerts_generated > 0,
-            "alert_messages": alert_messages,
-        }
+        return _cobro_result()
 
     # Política operativa:
     # - Flujo automático de recepción/cobro: lista común (default).
@@ -2421,11 +2488,17 @@ def _upsert_sarlaft_en_cobro(
     threshold = float(settings.OPENSANCTIONS_ALERT_SCORE_THRESHOLD or 0.75)
     auto_red_threshold = float(settings.OPENSANCTIONS_AUTO_RED_SCORE_THRESHOLD or 0.95)
     os_hit = False
+    linked_manual_check_id = None
+    national_pending = False
+    subject_type = subject_type_from_doc(party.doc_type)
+    is_juridica = subject_type == "juridica"
+    raw_results: list = []
     try:
         screening = open_sanctions_match(
-            schema="Person",
+            schema="Company" if is_juridica else "Person",
             full_name=party.full_name,
-            id_number=party.doc_number,
+            id_number=None if is_juridica else party.doc_number,
+            tax_number=party.doc_number if is_juridica else None,
             dataset=dataset,
             algorithm=(settings.OPENSANCTIONS_MATCH_ALGORITHM or "best"),
             limit=int(settings.OPENSANCTIONS_MATCH_LIMIT or 5),
@@ -2442,6 +2515,8 @@ def _upsert_sarlaft_en_cobro(
         case.risk_level = upgrade_risk_level(case.risk_level, risk_level)
         case.risk_score = Decimal(str(round(max_score * 100, 2)))
         if case.risk_level == "rojo":
+            case.status = "in_review"
+        elif risk_level == "amarillo":
             case.status = "in_review"
         elif status_case:
             case.status = status_case
@@ -2463,27 +2538,78 @@ def _upsert_sarlaft_en_cobro(
                 "risk_score_pct": float(case.risk_score),
                 "alert_threshold": threshold,
                 "auto_red_threshold": auto_red_threshold,
+                "subject_type": subject_type,
             },
         )
-        # Alerta base por screening: solo cuando hay hit alto (riesgo rojo).
-        if case.risk_level == "rojo":
+
+        stored = build_stored_hits(
+            opensanctions=raw_results,
+            national={},
+            identity={
+                "full_name": party.full_name,
+                "doc_type": party.doc_type,
+                "doc_number": party.doc_number,
+                "email": party.email,
+                "phone": party.phone,
+            },
+        )
+        manual_row = SarlaftManualCheck(
+            tenant_id=current_user.tenant_id,
+            created_by_user_id=current_user.id,
+            subject_type=subject_type,
+            full_name=(party.full_name or "Cliente Caja")[:220],
+            doc_type=party.doc_type,
+            doc_number=party.doc_number,
+            email=party.email,
+            phone=party.phone,
+            dataset=dataset,
+            algorithm=(settings.OPENSANCTIONS_MATCH_ALGORITHM or "best")[:40],
+            risk_level=case.risk_level,
+            risk_score=case.risk_score or Decimal("0"),
+            alert=case.risk_level in {"amarillo", "rojo"},
+            hits_count=len(raw_results),
+            hits_json=stored,
+            notes="caja_cobro",
+            source_case_id=case.id,
+        )
+        db.add(manual_row)
+        db.flush()
+        case.linked_manual_check_id = manual_row.id
+        linked_manual_check_id = manual_row.id
+        if os_hit and risk_level in {"amarillo", "rojo"}:
             alerts_generated += 1
-            alert_messages.append("hit_open_sanctions_alto_riesgo")
-            log_sarlaft_event(
+            alert_messages.append(
+                "hit_open_sanctions_alto_riesgo" if risk_level == "rojo" else "hit_open_sanctions_medio"
+            )
+            if not _recent_rule_exists(
                 db,
                 tenant_id=current_user.tenant_id,
-                actor_user=current_user,
-                action="internal_alert_generated",
-                entity_type="alert",
-                entity_id=case.id,
-                after_json={
-                    "alert_level": "critica",
-                    "reason": "hit_open_sanctions_alto_riesgo",
-                    "payment_method": case.payment_method,
-                    "transaction_amount_cop": str(case.transaction_amount_cop),
-                    "cash_amount_cop": str(case.cash_amount_cop),
-                },
-            )
+                rule_code="OPEN_SANCTIONS_HIT",
+                docs=[party.doc_number or ""],
+                hours=24,
+                now_dt=datetime.utcnow(),
+            ):
+                log_sarlaft_event(
+                    db,
+                    tenant_id=current_user.tenant_id,
+                    actor_user=current_user,
+                    action="internal_alert_generated",
+                    entity_type="alert",
+                    entity_id=case.id,
+                    after_json={
+                        "source_origin": "caso",
+                        "alert_level": "critica" if risk_level == "rojo" else "media",
+                        "operation_classification": "operacion_inusual",
+                        "rule_code": "OPEN_SANCTIONS_HIT",
+                        "reason": "hit_open_sanctions_alto_riesgo" if risk_level == "rojo" else "hit_open_sanctions_medio",
+                        "payment_method": case.payment_method,
+                        "transaction_amount_cop": str(case.transaction_amount_cop),
+                        "cash_amount_cop": str(case.cash_amount_cop),
+                        "cliente_doc_number": party.doc_number,
+                        "linked_case_id": str(case.id),
+                        "manual_check_id": str(manual_row.id),
+                    },
+                )
 
     except OpenSanctionsError as exc:
         case.status = "open"
@@ -2497,17 +2623,127 @@ def _upsert_sarlaft_en_cobro(
             after_json={"error": str(exc)},
         )
         # El cobro ya quedó: nunca devolver 502 por OpenSanctions.
+    if not linked_manual_check_id:
+        stub = SarlaftManualCheck(
+            tenant_id=current_user.tenant_id,
+            created_by_user_id=current_user.id,
+            subject_type=subject_type,
+            full_name=(party.full_name or "Cliente Caja")[:220],
+            doc_type=party.doc_type,
+            doc_number=party.doc_number,
+            email=party.email,
+            phone=party.phone,
+            dataset=dataset,
+            algorithm=(settings.OPENSANCTIONS_MATCH_ALGORITHM or "best")[:40],
+            risk_level=case.risk_level or "verde",
+            risk_score=case.risk_score or Decimal("0"),
+            alert=False,
+            hits_count=0,
+            hits_json=build_stored_hits(
+                opensanctions=[],
+                national={},
+                identity={
+                    "full_name": party.full_name,
+                    "doc_type": party.doc_type,
+                    "doc_number": party.doc_number,
+                },
+            ),
+            notes="caja_cobro",
+            source_case_id=case.id,
+        )
+        db.add(stub)
+        db.flush()
+        case.linked_manual_check_id = stub.id
+        linked_manual_check_id = stub.id
+    if pagador_party:
+        try:
+            pag_subject = subject_type_from_doc(pagador_party.doc_type)
+            pag_is_juridica = pag_subject == "juridica"
+            pag_screening = open_sanctions_match(
+                schema="Company" if pag_is_juridica else "Person",
+                full_name=pagador_party.full_name,
+                id_number=None if pag_is_juridica else pagador_party.doc_number,
+                tax_number=pagador_party.doc_number if pag_is_juridica else None,
+                dataset=dataset,
+                algorithm=(settings.OPENSANCTIONS_MATCH_ALGORITHM or "best"),
+                limit=int(settings.OPENSANCTIONS_MATCH_LIMIT or 5),
+            )
+            pag_raw = pag_screening.get("results") if isinstance(pag_screening, dict) else []
+            pag_raw = pag_raw if isinstance(pag_raw, list) else []
+            pag_hits, pag_score = _map_sarlaft_hits_count(pag_raw, threshold)
+            pag_risk, _pag_status = _classify_sarlaft_recepcion(
+                dataset,
+                max_score=pag_score,
+                threshold=threshold,
+                auto_red_threshold=auto_red_threshold,
+            )
+            case.risk_level = upgrade_risk_level(case.risk_level, pag_risk)
+            if pag_risk in {"amarillo", "rojo"}:
+                case.status = "in_review"
+                alerts_generated += 1
+                alert_messages.append("hit_open_sanctions_pagador")
+                if linked_manual_check_id:
+                    pag_check = (
+                        db.query(SarlaftManualCheck)
+                        .filter(SarlaftManualCheck.id == linked_manual_check_id)
+                        .first()
+                    )
+                    if pag_check:
+                        pag_check.risk_level = case.risk_level
+                        pag_check.alert = True
+                if not _recent_rule_exists(
+                    db,
+                    tenant_id=current_user.tenant_id,
+                    rule_code="OPEN_SANCTIONS_HIT",
+                    docs=[pagador_party.doc_number or ""],
+                    hours=24,
+                    now_dt=datetime.utcnow(),
+                ):
+                    log_sarlaft_event(
+                        db,
+                        tenant_id=current_user.tenant_id,
+                        actor_user=current_user,
+                        action="internal_alert_generated",
+                        entity_type="alert",
+                        entity_id=case.id,
+                        after_json={
+                            "source_origin": "caso",
+                            "alert_level": "critica" if pag_risk == "rojo" else "media",
+                            "operation_classification": "operacion_inusual",
+                            "rule_code": "OPEN_SANCTIONS_HIT",
+                            "reason": "hit_open_sanctions_pagador",
+                            "role": "pagador",
+                            "doc_number": pagador_party.doc_number,
+                            "linked_case_id": str(case.id),
+                            "manual_check_id": str(linked_manual_check_id) if linked_manual_check_id else None,
+                            "hits_alert_count": pag_hits,
+                        },
+                    )
+        except OpenSanctionsError:
+            pass
     if bool(settings.SARLAFT_NATIONAL_ASYNC_ENABLED):
         try:
-            enqueue_national_screening_job(
+            job = enqueue_national_screening_job(
                 db,
                 tenant_id=current_user.tenant_id,
                 source_case_id=case.id,
-                doc_number=party.doc_number or "",
+                doc_number=usable_doc_number(party.doc_number),
                 doc_type=party.doc_type,
                 full_name=party.full_name,
-                subject_type="natural",
+                subject_type=subject_type,
             )
+            pag_job = None
+            if pagador_party:
+                pag_job = enqueue_national_screening_job(
+                    db,
+                    tenant_id=current_user.tenant_id,
+                    source_case_id=case.id,
+                    doc_number=usable_doc_number(pagador_party.doc_number),
+                    doc_type=pagador_party.doc_type,
+                    full_name=pagador_party.full_name,
+                    subject_type=subject_type_from_doc(pagador_party.doc_type),
+                )
+            national_pending = bool(job or pag_job)
             log_sarlaft_event(
                 db,
                 tenant_id=current_user.tenant_id,
@@ -2520,6 +2756,8 @@ def _upsert_sarlaft_en_cobro(
                     "engine_alerts": len(rule_alerts),
                     "os_hit": bool(os_hit),
                     "enqueue_all_api_cobros": True,
+                    "subject_type": subject_type,
+                    "pagador_enqueued": bool(pag_job),
                 },
             )
         except Exception as exc:
@@ -2532,11 +2770,7 @@ def _upsert_sarlaft_en_cobro(
                 entity_id=case.id,
                 after_json={"error": str(exc)[:300]},
             )
-    return {
-        "alerts_generated": alerts_generated,
-        "requires_officer_review": alerts_generated > 0,
-        "alert_messages": alert_messages,
-    }
+    return _cobro_result(national_pending=national_pending, manual_check_id=linked_manual_check_id)
 
 
 VALID_PAYMENT_METHODS = {
@@ -4019,9 +4253,15 @@ def cobrar_vehiculo(
         }
         tenant_row = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
         if tenant_row and not es_cobro_exento:
-            cash_amount_cop = Decimal(str(vehiculo.total_cobrado or 0))
-            if metodo_pago not in {"efectivo", "mixto"}:
-                cash_amount_cop = Decimal("0")
+            cash_amount_cop = Decimal(
+                str(
+                    cash_amount_for_sarlaft(
+                        metodo_pago,
+                        vehiculo.total_cobrado,
+                        cobro_data.desglose_mixto if isinstance(cobro_data.desglose_mixto, dict) else None,
+                    )
+                )
+            )
             try:
                 sarlaft_eval_result = _upsert_sarlaft_en_cobro(
                     db=db,
@@ -4032,6 +4272,9 @@ def cobrar_vehiculo(
                     payment_method=metodo_pago,
                     transaction_amount_cop=Decimal(str(vehiculo.total_cobrado or 0)),
                     cash_amount_cop=cash_amount_cop,
+                    pagador_nombre=cobro_data.pagador_nombre,
+                    pagador_doc_type=cobro_data.pagador_doc_type,
+                    pagador_doc_number=cobro_data.pagador_doc_number,
                 )
                 db.commit()
             except Exception:
@@ -4040,6 +4283,7 @@ def cobrar_vehiculo(
 
         alert_count = int(sarlaft_eval_result.get("alerts_generated") or 0)
         requires_officer = bool(sarlaft_eval_result.get("requires_officer_review"))
+        risk_now = str(sarlaft_eval_result.get("risk_level") or "verde")
         if requires_officer:
             msg_suffix = f" ({alert_count} alerta{'s' if alert_count != 1 else ''})" if alert_count > 0 else ""
             alert_text = (
@@ -4051,6 +4295,10 @@ def cobrar_vehiculo(
         setattr(vehiculo, "sarlaft_alert_generated", requires_officer)
         setattr(vehiculo, "sarlaft_alert_count", alert_count)
         setattr(vehiculo, "sarlaft_alert_message", alert_text)
+        setattr(vehiculo, "sarlaft_case_id", sarlaft_eval_result.get("case_id"))
+        setattr(vehiculo, "sarlaft_manual_check_id", sarlaft_eval_result.get("manual_check_id"))
+        setattr(vehiculo, "sarlaft_national_pending", bool(sarlaft_eval_result.get("national_pending")))
+        setattr(vehiculo, "sarlaft_risk_level", risk_now)
 
         # Programar encuesta de calidad (envío diferido) sin bloquear el flujo de cobro.
         try:
@@ -4138,6 +4386,79 @@ def cobrar_vehiculo(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error al procesar el cobro: {str(e)}"
         )
+
+
+@router.get("/{vehiculo_id}/sarlaft-followup", response_model=SarlaftCajaFollowupResponse)
+def sarlaft_followup_despues_cobro(
+    vehiculo_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_cajero_or_admin),
+    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+):
+    """El cajero pregunta si las listas nacionales ya respondieron después del cobro."""
+    vehiculo = (
+        _filtro_vehiculo_sede(
+            db.query(VehiculoProceso),
+            current_user.tenant_id,
+            active_sucursal_id,
+        )
+        .filter(VehiculoProceso.id == vehiculo_id)
+        .first()
+    )
+    if not vehiculo:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehículo no encontrado")
+    case = (
+        db.query(SarlaftCase)
+        .filter(
+            SarlaftCase.tenant_id == current_user.tenant_id,
+            SarlaftCase.operacion_ref == f"VEH-{vehiculo.id}",
+        )
+        .first()
+    )
+    if not case:
+        return SarlaftCajaFollowupResponse()
+    process_national_jobs_for_case(
+        db,
+        tenant_id=current_user.tenant_id,
+        source_case_id=case.id,
+    )
+    db.commit()
+    db.refresh(case)
+    jobs = (
+        db.query(SarlaftNationalJob)
+        .filter(
+            SarlaftNationalJob.tenant_id == current_user.tenant_id,
+            SarlaftNationalJob.source_case_id == case.id,
+        )
+        .order_by(SarlaftNationalJob.created_at.desc())
+        .all()
+    )
+    pending = any((j.status or "") in {"queued", "retry", "processing"} for j in jobs)
+    latest = jobs[0] if jobs else None
+    job_status = (latest.status if latest else None) or "none"
+    risk = (case.risk_level or "verde").strip().lower()
+    alert = risk in {"amarillo", "rojo"}
+    message = None
+    if alert:
+        if risk == "rojo":
+            message = (
+                "Llegó un hallazgo en listas después del cobro. El cliente ya puede seguir. "
+                "Avisa al Oficial de Cumplimiento para la DDI."
+            )
+        else:
+            message = (
+                "El cobro quedó registrado con una alerta media. Avisa al Oficial de Cumplimiento. "
+                "El cliente puede continuar."
+            )
+    return SarlaftCajaFollowupResponse(
+        case_id=case.id,
+        manual_check_id=getattr(case, "linked_manual_check_id", None),
+        risk_level=risk,
+        national_status=job_status,
+        national_pending=pending,
+        alert_generated=alert,
+        alert_message=message,
+    )
 
 
 @router.post("/{vehiculo_id}/corregir-factura-emitida", response_model=CorregirFacturaEmitidaResponse)

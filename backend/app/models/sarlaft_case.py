@@ -24,5 +24,11 @@ class SarlaftCase(Base):
     cash_amount_cop = Column(Numeric(14, 2), nullable=False, default=0)
     payment_method = Column(String(30), nullable=False, default="otro")
     created_by_user_id = Column(UUID(as_uuid=True), ForeignKey("usuarios.id"), nullable=False, index=True)
+    linked_manual_check_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("sarlaft_manual_checks.id"),
+        nullable=True,
+        index=True,
+    )
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))

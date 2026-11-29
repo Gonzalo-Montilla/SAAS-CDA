@@ -64,6 +64,47 @@ def national_hit_count(sources: dict[str, dict]) -> int:
 _RISK_RANK = {"verde": 0, "amarillo": 1, "rojo": 2}
 
 
+def subject_type_from_doc(doc_type: str | None) -> str:
+    """NIT = persona jurídica; el resto (CC/CE/PA/…) es natural."""
+    return "juridica" if (doc_type or "").strip().upper() == "NIT" else "natural"
+
+
+def usable_doc_number(doc: str | None) -> str:
+    """Vacío o placeholders (N/D) no se consultan en listas."""
+    raw = (doc or "").strip()
+    if not raw:
+        return ""
+    compact = raw.upper().replace(" ", "").replace(".", "")
+    if compact in {"N/D", "ND", "NA", "N/A", "-", "NONE", "NULL", "S/N", "SN"}:
+        return ""
+    return raw
+
+
+def resolve_batch_subject_type(subject_type: str | None, doc_type: str | None) -> str:
+    """NIT manda sobre lo que ponga el CSV en tipo de sujeto."""
+    if subject_type_from_doc(doc_type) == "juridica":
+        return "juridica"
+    st = (subject_type or "natural").strip().lower()
+    return st if st in {"natural", "juridica"} else "natural"
+
+
+def cash_amount_for_sarlaft(payment_method: str | None, total_cop: Any, mixto: dict | None = None) -> float:
+    """Solo el efectivo entra al motor SARLAFT. Mixto: porción efectivo. Tarjeta/transferencia: 0."""
+    method = (payment_method or "").strip().lower()
+    if method == "efectivo":
+        try:
+            return float(total_cop or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    if method == "mixto":
+        raw = mixto if isinstance(mixto, dict) else {}
+        try:
+            return float(raw.get("efectivo") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    return 0.0
+
+
 def upgrade_risk_level(current: str | None, incoming: str | None) -> str:
     """Nunca baja el semáforo: verde < amarillo < rojo."""
     cur = (current or "verde").strip().lower()

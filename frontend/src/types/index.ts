@@ -171,6 +171,7 @@ export interface SarlaftCase {
   cliente_doc_number?: string | null;
   cliente_full_name?: string | null;
   created_by_user_id: string;
+  linked_manual_check_id?: string | null;
   created_at: string;
   updated_at?: string | null;
   parties: Array<{
@@ -246,6 +247,7 @@ export interface SarlaftManualCheck {
   retry_hint?: string | null;
   alert_id?: string | null;
   case_id?: string | null;
+  ddi_status?: 'none' | 'open' | 'justificada' | 'sospechosa' | string | null;
   certificate_code?: string | null;
   certificate_issued_at?: string | null;
   created_at: string;
@@ -404,9 +406,15 @@ export interface SarlaftBatchRow {
     ofac?: boolean;
     europea?: boolean;
     otras?: boolean;
+    incomplete?: boolean;
   };
+  coverage_incomplete?: boolean;
+  unavailable_sources?: string[];
+  concept_label?: string | null;
   error_detail?: string | null;
   created_manual_check_id?: string | null;
+  alert_id?: string | null;
+  ddi_status?: 'none' | 'open' | 'justificada' | 'sospechosa' | string | null;
   created_at: string;
 }
 
@@ -1005,6 +1013,10 @@ export interface Vehiculo {
   sarlaft_alert_generated?: boolean | null;
   sarlaft_alert_count?: number | null;
   sarlaft_alert_message?: string | null;
+  sarlaft_case_id?: string | null;
+  sarlaft_manual_check_id?: string | null;
+  sarlaft_national_pending?: boolean | null;
+  sarlaft_risk_level?: string | null;
   factura_corregida?: boolean | null;
   factura_correccion_estado?: string | null;
   factura_correccion_motivo?: string | null;
@@ -1092,6 +1104,9 @@ export interface VehiculoCobro {
   valor_preventiva?: number;
   desglose_mixto?: Record<string, number>;
   canal_transferencia?: string;
+  pagador_nombre?: string;
+  pagador_doc_type?: string;
+  pagador_doc_number?: string;
 }
 
 // Cajas

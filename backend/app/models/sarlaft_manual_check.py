@@ -32,6 +32,7 @@ class SarlaftManualCheck(Base):
     hits_count = Column(Integer, nullable=False, default=0)
     hits_json = Column(JSONB, nullable=True)
     notes = Column(Text, nullable=True)
+    source_case_id = Column(UUID(as_uuid=True), ForeignKey("sarlaft_cases.id"), nullable=True, index=True)
     certificate_code = Column(String(120), nullable=True, index=True)
     certificate_pdf_relpath = Column(String(512), nullable=True)
     certificate_pdf_sha256 = Column(String(64), nullable=True)

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   BellRing,
+  ChevronDown,
   Files,
   FileWarning,
   FolderOpen,
@@ -69,6 +70,23 @@ function semaphoreCircleClass(risk: string): string {
   return 'bg-emerald-600 shadow-emerald-200';
 }
 
+function ddiState(row: { ddi_status?: string | null; alert_id?: string | null; case_id?: string | null; risk_level?: string | null }): {
+  open: boolean;
+  justificada: boolean;
+  sospechosa: boolean;
+} {
+  const status = String(row.ddi_status || '').trim().toLowerCase();
+  if (status === 'open' || status === 'justificada' || status === 'sospechosa') {
+    return {
+      open: status === 'open',
+      justificada: status === 'justificada',
+      sospechosa: status === 'sospechosa',
+    };
+  }
+  const hasLink = Boolean(row.alert_id && row.case_id && (row.risk_level || '') !== 'verde');
+  return { open: hasLink, justificada: false, sospechosa: false };
+}
+
 function formatLugar(raw?: string | null, ciudad?: string | null): string | null {
   const val = (raw || '').trim();
   if (!val) return null;
@@ -78,6 +96,101 @@ function formatLugar(raw?: string | null, ciudad?: string | null): string | null
     return null;
   }
   return val;
+}
+
+const SARLAFT_PAGE_SIZES = [10, 20, 50] as const;
+
+function SarlaftListPager({
+  page,
+  pageSize,
+  total,
+  onPage,
+  onPageSize,
+  noun,
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPage: (page: number) => void;
+  onPageSize: (size: number) => void;
+  noun: string;
+}) {
+  if (total <= 0) return null;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const from = (page - 1) * pageSize + 1;
+  const to = Math.min(page * pageSize, total);
+  return (
+    <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
+      <p className="text-xs text-slate-500">
+        Mostrando {from} - {to} de {total} {noun}
+      </p>
+      <div className="flex items-center gap-2">
+        <select
+          className="input-corporate h-8 w-[90px] py-0 text-xs"
+          value={pageSize}
+          onChange={(e) => onPageSize(Number(e.target.value || 10))}
+          aria-label="Registros por página"
+        >
+          {SARLAFT_PAGE_SIZES.map((size) => (
+            <option key={size} value={size}>
+              {size}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="btn-corporate-muted px-2.5 py-1 text-xs disabled:opacity-50"
+          onClick={() => onPage(Math.max(1, page - 1))}
+          disabled={page <= 1}
+        >
+          Anterior
+        </button>
+        <span className="text-xs font-semibold text-slate-700">
+          Página {page} / {totalPages}
+        </span>
+        <button
+          type="button"
+          className="btn-corporate-muted px-2.5 py-1 text-xs disabled:opacity-50"
+          onClick={() => onPage(Math.min(totalPages, page + 1))}
+          disabled={page >= totalPages}
+        >
+          Siguiente
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CollapsibleBandejaHeader({
+  title,
+  hint,
+  count,
+  open,
+  onToggle,
+}: {
+  title: string;
+  hint?: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className="mb-3 flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left hover:bg-slate-100"
+      aria-expanded={open}
+    >
+      <div className="min-w-0">
+        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+        {hint ? <p className="mt-0.5 text-xs text-slate-500">{hint}</p> : null}
+      </div>
+      <span className="inline-flex shrink-0 items-center gap-2 text-xs font-semibold text-slate-600">
+        {count} {count === 1 ? 'registro' : 'registros'}
+        <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </span>
+    </button>
+  );
 }
 
 type SarlaftSeccion = 'resumen' | 'alertas' | 'casos' | 'consultas' | 'lotes' | 'sirel' | 'expediente' | 'screening';
@@ -186,6 +299,13 @@ export default function Sarlaft() {
   const [decisionFollowUpDate, setDecisionFollowUpDate] = useState('');
   const [internalAlertsPage, setInternalAlertsPage] = useState(1);
   const [internalAlertsPageSize, setInternalAlertsPageSize] = useState(10);
+  const [casesPage, setCasesPage] = useState(1);
+  const [casesPageSize, setCasesPageSize] = useState(10);
+  const [casesBandejaOpen, setCasesBandejaOpen] = useState(true);
+  const [expandedCaseId, setExpandedCaseId] = useState<string | null>(null);
+  const [consultasPage, setConsultasPage] = useState(1);
+  const [consultasPageSize, setConsultasPageSize] = useState(10);
+  const [consultasHistorialOpen, setConsultasHistorialOpen] = useState(false);
   const [sirelStatusFilter, setSirelStatusFilter] = useState<'all' | 'pending' | 'reported'>('pending');
   const [sirelModal, setSirelModal] = useState<{
     caseId: string;
@@ -198,7 +318,8 @@ export default function Sarlaft() {
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [manualViewMode, setManualViewMode] = useState<'operativo' | 'completo'>('operativo');
   const [batchFile, setBatchFile] = useState<File | null>(null);
-  const [batchDataset, setBatchDataset] = useState<'default' | 'sanctions'>('sanctions');
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [feedbackKind, setFeedbackKind] = useState<'ok' | 'error'>('ok');
   const [selectedBatchJobId, setSelectedBatchJobId] = useState<string | null>(null);
   const [sarlaftSedeFilter, setSarlaftSedeFilter] = useState<string>('all');
   const [expedienteDocType, setExpedienteDocType] = useState('CC');
@@ -303,6 +424,83 @@ export default function Sarlaft() {
     window.localStorage.setItem(internalAlertsPageSizeStorageKey, String(internalAlertsPageSize));
   }, [internalAlertsPageSize, internalAlertsPageSizeStorageKey]);
 
+  const casesPageStorageKey = useMemo(
+    () => `sarlaft-cases-page:${user?.id || user?.email || 'anon'}`,
+    [user?.id, user?.email]
+  );
+  const casesPageSizeStorageKey = useMemo(
+    () => `sarlaft-cases-page-size:${user?.id || user?.email || 'anon'}`,
+    [user?.id, user?.email]
+  );
+  const casesBandejaOpenStorageKey = useMemo(
+    () => `sarlaft-cases-bandeja-open:${user?.id || user?.email || 'anon'}`,
+    [user?.id, user?.email]
+  );
+  const consultasPageStorageKey = useMemo(
+    () => `sarlaft-consultas-page:${user?.id || user?.email || 'anon'}`,
+    [user?.id, user?.email]
+  );
+  const consultasPageSizeStorageKey = useMemo(
+    () => `sarlaft-consultas-page-size:${user?.id || user?.email || 'anon'}`,
+    [user?.id, user?.email]
+  );
+  const consultasHistorialOpenStorageKey = useMemo(
+    () => `sarlaft-consultas-historial-open:${user?.id || user?.email || 'anon'}`,
+    [user?.id, user?.email]
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const rawPage = window.localStorage.getItem(casesPageStorageKey);
+    const rawSize = window.localStorage.getItem(casesPageSizeStorageKey);
+    const rawOpen = window.localStorage.getItem(casesBandejaOpenStorageKey);
+    const parsedPage = Number(rawPage || 1);
+    const parsedSize = Number(rawSize || 10);
+    if (Number.isFinite(parsedPage) && parsedPage >= 1) setCasesPage(Math.floor(parsedPage));
+    if (Number.isFinite(parsedSize) && SARLAFT_PAGE_SIZES.includes(Math.floor(parsedSize) as 10 | 20 | 50)) {
+      setCasesPageSize(Math.floor(parsedSize));
+    }
+    if (rawOpen === '0') setCasesBandejaOpen(false);
+    if (rawOpen === '1') setCasesBandejaOpen(true);
+  }, [casesPageStorageKey, casesPageSizeStorageKey, casesBandejaOpenStorageKey]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(casesPageStorageKey, String(casesPage));
+  }, [casesPage, casesPageStorageKey]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(casesPageSizeStorageKey, String(casesPageSize));
+  }, [casesPageSize, casesPageSizeStorageKey]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(casesBandejaOpenStorageKey, casesBandejaOpen ? '1' : '0');
+  }, [casesBandejaOpen, casesBandejaOpenStorageKey]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const rawPage = window.localStorage.getItem(consultasPageStorageKey);
+    const rawSize = window.localStorage.getItem(consultasPageSizeStorageKey);
+    const rawOpen = window.localStorage.getItem(consultasHistorialOpenStorageKey);
+    const parsedPage = Number(rawPage || 1);
+    const parsedSize = Number(rawSize || 10);
+    if (Number.isFinite(parsedPage) && parsedPage >= 1) setConsultasPage(Math.floor(parsedPage));
+    if (Number.isFinite(parsedSize) && SARLAFT_PAGE_SIZES.includes(Math.floor(parsedSize) as 10 | 20 | 50)) {
+      setConsultasPageSize(Math.floor(parsedSize));
+    }
+    if (rawOpen === '1') setConsultasHistorialOpen(true);
+    if (rawOpen === '0') setConsultasHistorialOpen(false);
+  }, [consultasPageStorageKey, consultasPageSizeStorageKey, consultasHistorialOpenStorageKey]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(consultasPageStorageKey, String(consultasPage));
+  }, [consultasPage, consultasPageStorageKey]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(consultasPageSizeStorageKey, String(consultasPageSize));
+  }, [consultasPageSize, consultasPageSizeStorageKey]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(consultasHistorialOpenStorageKey, consultasHistorialOpen ? '1' : '0');
+  }, [consultasHistorialOpen, consultasHistorialOpenStorageKey]);
+
   useEffect(() => {
     if (!caseDetailModalOpen) return;
     document.body.style.overflow = 'hidden';
@@ -399,12 +597,12 @@ export default function Sarlaft() {
   const selectedSedeId = sarlaftSedeFilter !== 'all' ? sarlaftSedeFilter : undefined;
 
   const casesQuery = useQuery({
-    queryKey: ['sarlaft-cases-list', 20, selectedSedeId || 'all'],
-    queryFn: async () => sarlaftApi.listCases({ limit: 20, sede_id: selectedSedeId }),
+    queryKey: ['sarlaft-cases-list', 100, selectedSedeId || 'all'],
+    queryFn: async () => sarlaftApi.listCases({ limit: 100, sede_id: selectedSedeId }),
   });
   const manualChecksQuery = useQuery({
-    queryKey: ['sarlaft-manual-checks-list', 20, selectedSedeId || 'all'],
-    queryFn: async () => sarlaftApi.listManualChecks({ limit: 20, sede_id: selectedSedeId }),
+    queryKey: ['sarlaft-manual-checks-list', 100, selectedSedeId || 'all'],
+    queryFn: async () => sarlaftApi.listManualChecks({ limit: 100, sede_id: selectedSedeId }),
   });
   const internalAlertsQuery = useQuery({
     queryKey: ['sarlaft-internal-alerts-list', internalAlertLevelFilter, 30, selectedSedeId || 'all'],
@@ -662,8 +860,17 @@ export default function Sarlaft() {
           : 'Alerta marcada como Operación Sospechosa (ROS pendiente).'
       );
       closeDecisionModal();
+      if (createdManualCheck?.alert_id === vars.alertId) {
+        setCreatedManualCheck((prev) =>
+          prev
+            ? { ...prev, ddi_status: vars.decision }
+            : prev,
+        );
+      }
       internalAlertsQuery.refetch();
       casesQuery.refetch();
+      manualChecksQuery.refetch();
+      if (selectedBatchJobId) batchRowsQuery.refetch();
     },
     onError: (err: any) => {
       setFeedback(err?.response?.data?.detail || 'No fue posible registrar la decisión de la alerta.');
@@ -781,9 +988,11 @@ export default function Sarlaft() {
   const createBatchJobMutation = useMutation({
     mutationFn: async () => {
       if (!batchFile) throw new Error('Selecciona un archivo CSV para procesar.');
-      return sarlaftApi.createBatchJob({ file: batchFile, dataset: batchDataset });
+      return sarlaftApi.createBatchJob({ file: batchFile, dataset: 'sanctions' });
     },
     onSuccess: (job) => {
+      setBatchError(null);
+      setFeedbackKind('ok');
       setFeedback(`Lote procesado: ${job.processed_records}/${job.total_records} registros.`);
       setBatchFile(null);
       setSelectedBatchJobId(job.id);
@@ -791,7 +1000,10 @@ export default function Sarlaft() {
       manualChecksQuery.refetch();
     },
     onError: (err: any) => {
-      setFeedback(err?.response?.data?.detail || err?.message || 'No fue posible ejecutar el lote.');
+      const detail = err?.response?.data?.detail || err?.message || 'No fue posible ejecutar el lote.';
+      setBatchError(detail);
+      setFeedbackKind('error');
+      setFeedback(detail);
     },
   });
   const downloadBatchRowsCsvMutation = useMutation({
@@ -876,22 +1088,8 @@ export default function Sarlaft() {
     setIdentitySnapshot(null);
   };
 
-  useEffect(() => {
-    if (!certificatePreviewModal) return;
-    if (consultWizardStep !== 3) return;
-    if (createdManualCheck?.id !== certificatePreviewModal.manualCheckId) return;
-    resetManualConsult();
-    setFeedback('Certificado generado. Puede iniciar una nueva consulta.');
-  }, [certificatePreviewModal]);
-
-  const consultIsSospechosa = Boolean(
-    createdManualCheck?.alert_id &&
-      (internalAlertsQuery.data || []).some(
-        (row) =>
-          row.id === createdManualCheck.alert_id &&
-          (row.decision_status === 'sospechosa' || row.operation_classification === 'operacion_sospechosa'),
-      ),
-  );
+  const consultDdi = createdManualCheck ? ddiState(createdManualCheck) : { open: false, justificada: false, sospechosa: false };
+  const consultIsSospechosa = consultDdi.sospechosa;
 
   const alertBadgeClass = useMemo(
     () => (level: string) => {
@@ -937,6 +1135,31 @@ export default function Sarlaft() {
   useEffect(() => {
     setInternalAlertsPage(1);
   }, [internalAlertLevelFilter, onlyActionableAlerts]);
+
+  const casesRows = casesQuery.data || [];
+  const casesTotalPages = Math.max(1, Math.ceil(casesRows.length / casesPageSize));
+  const casesRowsPage = useMemo(() => {
+    const start = (casesPage - 1) * casesPageSize;
+    return casesRows.slice(start, start + casesPageSize);
+  }, [casesRows, casesPage, casesPageSize]);
+  useEffect(() => {
+    if (casesPage > casesTotalPages) setCasesPage(casesTotalPages);
+  }, [casesPage, casesTotalPages]);
+
+  const consultasRows = manualChecksQuery.data || [];
+  const consultasTotalPages = Math.max(1, Math.ceil(consultasRows.length / consultasPageSize));
+  const consultasRowsPage = useMemo(() => {
+    const start = (consultasPage - 1) * consultasPageSize;
+    return consultasRows.slice(start, start + consultasPageSize);
+  }, [consultasRows, consultasPage, consultasPageSize]);
+  useEffect(() => {
+    if (consultasPage > consultasTotalPages) setConsultasPage(consultasTotalPages);
+  }, [consultasPage, consultasTotalPages]);
+  useEffect(() => {
+    setCasesPage(1);
+    setConsultasPage(1);
+    setInternalAlertsPage(1);
+  }, [selectedSedeId]);
   const internalAlertsKpi = useMemo(() => {
     const rows = internalAlertsRows;
     const total = rows.length;
@@ -1049,16 +1272,6 @@ export default function Sarlaft() {
     },
     [],
   );
-  const batchRowStatusLabel = useMemo(
-    () => (status: string) => {
-      const v = (status || '').trim().toLowerCase();
-      if (v === 'ok') return 'Procesado';
-      if (v === 'error') return 'Error';
-      if (v === 'pending') return 'Pendiente';
-      return status || 'N/D';
-    },
-    [],
-  );
   const batchJobStatusLabel = useMemo(
     () => (status: string) => {
       const v = (status || '').trim().toLowerCase();
@@ -1083,6 +1296,10 @@ export default function Sarlaft() {
   const lotesConErrores = useMemo(
     () => (batchJobsQuery.data || []).filter((j) => (j.error_records || 0) > 0).length,
     [batchJobsQuery.data]
+  );
+  const selectedBatchJob = useMemo(
+    () => (batchJobsQuery.data || []).find((job) => job.id === selectedBatchJobId) || null,
+    [batchJobsQuery.data, selectedBatchJobId],
   );
   const seccionHint = useMemo(
     () => SARLAFT_SECCIONES.find((s) => s.id === sarlaftSeccion)?.hint || '',
@@ -1184,7 +1401,13 @@ export default function Sarlaft() {
         <p className="-mt-4 text-xs leading-relaxed text-slate-500">{seccionHint}</p>
 
         {feedback && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700">
+          <div
+            className={`rounded-xl border px-4 py-2.5 text-sm ${
+              feedbackKind === 'error'
+                ? 'border-rose-200 bg-rose-50 text-rose-900'
+                : 'border-slate-200 bg-slate-50 text-slate-700'
+            }`}
+          >
             {feedback}
           </div>
         )}
@@ -1517,12 +1740,7 @@ export default function Sarlaft() {
             <div className={`rounded-2xl border-2 p-5 md:p-6 ${conceptPanelClass(createdManualCheck.risk_level)}`}>
               {(() => {
                 const ident = identitySnapshot || createdManualCheck.identity || null;
-                const canDdi = Boolean(
-                  createdManualCheck.alert_id
-                  && createdManualCheck.case_id
-                  && !consultIsSospechosa
-                  && createdManualCheck.risk_level !== 'verde',
-                );
+                const canDdi = consultDdi.open && Boolean(createdManualCheck.alert_id);
                 const certBusy = previewCertificateMutation.isLoading || previewingCertificateId === createdManualCheck.id;
                 const osRows: Array<{ label: string; hit: boolean; detail: string }> = [
                   {
@@ -1676,25 +1894,17 @@ export default function Sarlaft() {
                   >
                     Abrir DDI
                   </button>
-                ) : (
+                ) : consultDdi.justificada || createdManualCheck.risk_level === 'verde' ? (
                   <button
                     type="button"
                     className="btn-corporate-primary px-4 py-2 text-sm"
                     disabled={certBusy}
                     onClick={() => previewCertificateMutation.mutate(createdManualCheck.id)}
                   >
-                    {certBusy ? 'Abriendo...' : 'Emitir certificado'}
+                    {certBusy ? 'Abriendo...' : createdManualCheck.certificate_code ? 'Ver certificado' : 'Emitir certificado'}
                   </button>
-                )}
-                {(consultIsSospechosa || canDdi) && (
-                  <button
-                    type="button"
-                    className="btn-corporate-muted px-4 py-2 text-sm"
-                    disabled={certBusy}
-                    onClick={() => previewCertificateMutation.mutate(createdManualCheck.id)}
-                  >
-                    {certBusy ? 'Abriendo...' : 'Emitir certificado'}
-                  </button>
+                ) : (
+                  <p className="text-sm text-slate-600">Esta consulta no admite certificado.</p>
                 )}
                 {createdManualCheck.coverage_incomplete && (
                   <button type="button" className="btn-corporate-muted px-4 py-2 text-sm" onClick={resetManualConsult}>
@@ -1832,42 +2042,70 @@ export default function Sarlaft() {
         </div>
 
         <div className="section-card p-5">
-          <h3 className="text-base font-semibold text-slate-900 mb-3">Bandeja básica SARLAFT (últimos 20)</h3>
+          <CollapsibleBandejaHeader
+            title="Bandeja de casos"
+            hint="Lista corta. Abre una fila o Ver detalle para el expediente."
+            count={casesRows.length}
+            open={casesBandejaOpen}
+            onToggle={() => setCasesBandejaOpen((prev) => !prev)}
+          />
+          {casesBandejaOpen && (
+            <>
           <div className="table-shell">
             <table className="table-enterprise">
               <thead className="text-left text-slate-500">
                 <tr>
+                  <th className="w-8 py-2 pr-2" aria-hidden="true" />
                   <th className="py-2 pr-3">Operación</th>
-                  <th className="py-2 pr-3">Placa</th>
-                  <th className="py-2 pr-3">Tipo vehículo</th>
-                  <th className="py-2 pr-3">Documento</th>
-                  <th className="py-2 pr-3">Nombre cliente</th>
-                  <th className="py-2 pr-3">Estado</th>
+                  <th className="py-2 pr-3">Cliente</th>
                   <th className="py-2 pr-3">Riesgo</th>
-                  <th className="py-2 pr-3">Score</th>
-                  <th className="py-2 pr-3">Monto</th>
                   <th className="py-2 pr-3">Acciones</th>
-                  <th className="py-2 pr-3">Creado</th>
                 </tr>
               </thead>
               <tbody>
-                {(casesQuery.data || []).map((row) => (
-                  <tr key={row.id} className="border-t border-slate-100">
-                    <td className="py-2 pr-3 font-medium text-slate-900">{row.operacion_ref}</td>
-                    <td className="py-2 pr-3 text-slate-700">{row.placa || '—'}</td>
-                    <td className="py-2 pr-3 text-slate-700">{row.tipo_vehiculo || '—'}</td>
-                    <td className="py-2 pr-3 text-slate-700">
-                      {(row.cliente_doc_type || '—') + (row.cliente_doc_number ? ` ${row.cliente_doc_number}` : '')}
+                {casesQuery.isLoading && (
+                  <tr>
+                    <td className="py-3 text-slate-500" colSpan={5}>Cargando casos...</td>
+                  </tr>
+                )}
+                {casesQuery.isError && (
+                  <tr>
+                    <td className="py-3 text-rose-700" colSpan={5}>No se pudieron cargar los casos.</td>
+                  </tr>
+                )}
+                {casesRowsPage.map((row) => {
+                  const expanded = expandedCaseId === row.id;
+                  return (
+                    <Fragment key={row.id}>
+                  <tr className="border-t border-slate-100">
+                    <td className="py-2 pr-2">
+                      <button
+                        type="button"
+                        className="rounded-md p-1 text-slate-500 hover:bg-slate-100"
+                        aria-label={expanded ? 'Ocultar detalle' : 'Ver más datos'}
+                        onClick={() => setExpandedCaseId(expanded ? null : row.id)}
+                      >
+                        <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                      </button>
                     </td>
-                    <td className="py-2 pr-3 text-slate-700">{row.cliente_full_name || '—'}</td>
-                    <td className="py-2 pr-3 text-slate-700">{row.status}</td>
                     <td className="py-2 pr-3">
-                      <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${riskBadgeClass(row.risk_level)}`}>
-                        {row.risk_level.toUpperCase()}
-                      </span>
+                      <p className="font-medium text-slate-900">{row.operacion_ref}</p>
+                      <p className="text-[11px] text-slate-500">{formatDateTimeShort(row.created_at)}</p>
                     </td>
-                    <td className="py-2 pr-3 text-slate-700">{Number(row.risk_score || 0).toFixed(2)}</td>
-                    <td className="py-2 pr-3 text-slate-700">{money(row.transaction_amount_cop)}</td>
+                    <td className="py-2 pr-3">
+                      <p className="text-slate-800">{row.cliente_full_name || '—'}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {(row.cliente_doc_type || '—') + (row.cliente_doc_number ? ` ${row.cliente_doc_number}` : '')}
+                      </p>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${riskBadgeClass(row.risk_level)}`}>
+                          {row.risk_level.toUpperCase()}
+                        </span>
+                        <span className="text-[11px] text-slate-500">{row.status}</span>
+                      </div>
+                    </td>
                     <td className="py-2 pr-3">
                       <div className="flex items-center gap-2">
                         <button
@@ -1899,12 +2137,28 @@ export default function Sarlaft() {
                         </button>
                       </div>
                     </td>
-                    <td className="py-2 pr-3 text-slate-500">{formatDateTimeShort(row.created_at)}</td>
                   </tr>
-                ))}
-                {!casesQuery.isLoading && (casesQuery.data || []).length === 0 && (
+                  {expanded && (
+                    <tr className="border-t border-slate-100 bg-slate-50/80">
+                      <td className="py-2 pr-2" />
+                      <td className="py-2 pr-3 text-xs text-slate-600" colSpan={4}>
+                        <div className="grid gap-2 sm:grid-cols-4">
+                          <p><span className="font-semibold text-slate-700">Placa:</span> {row.placa || '—'}</p>
+                          <p><span className="font-semibold text-slate-700">Tipo:</span> {row.tipo_vehiculo || '—'}</p>
+                          <p><span className="font-semibold text-slate-700">Monto:</span> {money(row.transaction_amount_cop)}</p>
+                          <p><span className="font-semibold text-slate-700">Efectivo:</span> {money(row.cash_amount_cop)}</p>
+                          <p><span className="font-semibold text-slate-700">Pago:</span> {row.payment_method || '—'}</p>
+                          <p><span className="font-semibold text-slate-700">Score:</span> {Number(row.risk_score || 0).toFixed(2)}</p>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                    </Fragment>
+                  );
+                })}
+                {!casesQuery.isLoading && casesRows.length === 0 && (
                   <tr>
-                    <td className="py-3 text-slate-500" colSpan={11}>
+                    <td className="py-3 text-slate-500" colSpan={5}>
                       Sin casos registrados aún.
                     </td>
                   </tr>
@@ -1912,6 +2166,19 @@ export default function Sarlaft() {
               </tbody>
             </table>
           </div>
+          <SarlaftListPager
+            page={casesPage}
+            pageSize={casesPageSize}
+            total={casesRows.length}
+            onPage={setCasesPage}
+            onPageSize={(size) => {
+              setCasesPageSize(size);
+              setCasesPage(1);
+            }}
+            noun="casos"
+          />
+            </>
+          )}
         </div>
         </>
         )}
@@ -2405,47 +2672,17 @@ export default function Sarlaft() {
             </table>
           </div>
           {internalAlertsRows.length > 0 && (
-            <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs text-slate-500">
-                Mostrando {(internalAlertsPage - 1) * internalAlertsPageSize + 1}
-                {' - '}
-                {Math.min(internalAlertsPage * internalAlertsPageSize, internalAlertsRows.length)}
-                {' de '}
-                {internalAlertsRows.length} alertas
-              </p>
-              <div className="flex items-center gap-2">
-                <select
-                  className="input-corporate h-8 w-[90px] py-0 text-xs"
-                  value={internalAlertsPageSize}
-                  onChange={(e) => {
-                    const size = Number(e.target.value || 10);
-                    setInternalAlertsPageSize(size);
-                    setInternalAlertsPage(1);
-                  }}
-                >
-                  <option value={10}>10</option>
-                  <option value={20}>20</option>
-                  <option value={50}>50</option>
-                </select>
-                <button
-                  className="btn-corporate-muted px-2.5 py-1 text-xs disabled:opacity-50"
-                  onClick={() => setInternalAlertsPage((p) => Math.max(1, p - 1))}
-                  disabled={internalAlertsPage <= 1}
-                >
-                  Anterior
-                </button>
-                <span className="text-xs font-semibold text-slate-700">
-                  Pagina {internalAlertsPage} / {internalAlertsTotalPages}
-                </span>
-                <button
-                  className="btn-corporate-muted px-2.5 py-1 text-xs disabled:opacity-50"
-                  onClick={() => setInternalAlertsPage((p) => Math.min(internalAlertsTotalPages, p + 1))}
-                  disabled={internalAlertsPage >= internalAlertsTotalPages}
-                >
-                  Siguiente
-                </button>
-              </div>
-            </div>
+            <SarlaftListPager
+              page={internalAlertsPage}
+              pageSize={internalAlertsPageSize}
+              total={internalAlertsRows.length}
+              onPage={setInternalAlertsPage}
+              onPageSize={(size) => {
+                setInternalAlertsPageSize(size);
+                setInternalAlertsPage(1);
+              }}
+              noun="alertas"
+            />
           )}
         </div>
         )}
@@ -2643,12 +2880,26 @@ export default function Sarlaft() {
         <div className="section-card p-5">
           {sarlaftSeccion === 'lotes' && (
           <>
-          <div className="mb-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
+          <div className="mb-4 flex items-start gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-700">
+              <Files className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-slate-900">Consulta por lotes</h3>
+              <p className="text-xs text-slate-500">
+                Cada fila consulta las mismas listas que la consulta manual: ONU, OFAC, europeas, Policía, Procuraduría y Contraloría. Una fuente caída no es un hallazgo.
+              </p>
+            </div>
+          </div>
+
+          <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
               <div>
-                <h4 className="text-sm font-semibold text-indigo-900">Carga por lotes (CSV)</h4>
-                <p className="text-xs text-indigo-800">
-                  Para SARLAFT independiente: sube archivo, procesa lote y descarga resultado consolidado.
+                <h4 className="text-sm font-semibold text-slate-900">Cargar CSV</h4>
+                <p className="text-xs text-slate-500">
+                  Plantilla: tipo de sujeto, nombre, documento, correo y teléfono. Máximo 2000 filas.
+                  Lo recomendado es <strong>CSV UTF-8</strong>. Si Excel lo guarda raro (UTF-7 o punto y coma), el sistema también lo lee. No borre la primera fila.
+                  Un lote de 10 personas tarda unos 2 minutos.
                 </p>
               </div>
               <button
@@ -2659,46 +2910,68 @@ export default function Sarlaft() {
                 {downloadBatchTemplateMutation.isLoading ? 'Descargando...' : 'Descargar plantilla CSV'}
               </button>
             </div>
-            <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-4">
-              <select
-                className="input-corporate"
-                value={batchDataset}
-                onChange={(e) => setBatchDataset(e.target.value as 'default' | 'sanctions')}
-              >
-                <option value="sanctions">sanctions (fuerte)</option>
-                <option value="default">default (comun)</option>
-              </select>
+            <div className="mt-3 grid grid-cols-1 gap-2 md:grid-cols-3 md:items-start">
               <input
                 className="input-corporate md:col-span-2"
                 type="file"
                 accept=".csv,text/csv"
-                onChange={(e) => setBatchFile(e.target.files?.[0] || null)}
+                onChange={(e) => {
+                  setBatchError(null);
+                  setBatchFile(e.target.files?.[0] || null);
+                }}
               />
-              <button
-                className="btn-corporate-primary px-3 py-1.5 text-xs"
-                onClick={() => createBatchJobMutation.mutate()}
-                disabled={!batchFile || createBatchJobMutation.isLoading}
-              >
-                {createBatchJobMutation.isLoading ? 'Procesando...' : 'Procesar lote'}
-              </button>
+              <div>
+                <button
+                  className="btn-corporate-primary w-full px-3 py-1.5 text-xs"
+                  onClick={() => createBatchJobMutation.mutate()}
+                  disabled={!batchFile || createBatchJobMutation.isLoading}
+                >
+                  {createBatchJobMutation.isLoading ? 'Consultando listas...' : 'Procesar lote'}
+                </button>
+                {batchError && (
+                  <p className="mt-2 rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5 text-xs font-medium text-rose-800">
+                    {batchError}
+                  </p>
+                )}
+              </div>
             </div>
-            <p className="mt-2 text-[11px] text-indigo-800">
-              Maximo recomendado: 2000 registros por lote.
-            </p>
+            {batchFile && (
+              <p className="mt-2 text-[11px] text-slate-500">Archivo: {batchFile.name}</p>
+            )}
           </div>
 
-          <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <h4 className="text-sm font-semibold text-slate-900">Lotes recientes</h4>
-            <div className="mt-2 table-shell">
+          {selectedBatchJob && (
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="kpi-card">
+                <p className="kpi-label">Procesados</p>
+                <p className="kpi-value">{selectedBatchJob.processed_records}/{selectedBatchJob.total_records}</p>
+              </div>
+              <div className="kpi-card border-emerald-200 bg-emerald-50/80">
+                <p className="kpi-label text-emerald-700">Favorables</p>
+                <p className="kpi-value text-emerald-800">{selectedBatchJob.verde_records}</p>
+              </div>
+              <div className="kpi-card border-amber-200 bg-amber-50/80">
+                <p className="kpi-label text-amber-700">Amarillo (DDI)</p>
+                <p className="kpi-value text-amber-800">{selectedBatchJob.amarillo_records}</p>
+              </div>
+              <div className="kpi-card border-rose-200 bg-rose-50/80">
+                <p className="kpi-label text-rose-700">Rojo (DDI)</p>
+                <p className="kpi-value text-rose-800">{selectedBatchJob.rojo_records}</p>
+              </div>
+            </div>
+          )}
+
+          <div className="mb-4">
+            <h4 className="mb-2 text-sm font-semibold text-slate-900">Lotes recientes</h4>
+            <div className="table-shell">
               <table className="table-enterprise text-xs">
                 <thead className="text-left text-slate-500">
                   <tr>
                     <th className="py-2 pr-3">Fecha</th>
                     <th className="py-2 pr-3">Archivo</th>
-                    <th className="py-2 pr-3">Dataset</th>
                     <th className="py-2 pr-3">Estado</th>
                     <th className="py-2 pr-3">Procesados</th>
-                    <th className="py-2 pr-3">Verde/Amarillo/Rojo</th>
+                    <th className="py-2 pr-3">Resultado</th>
                     <th className="py-2 pr-3">Errores</th>
                     <th className="py-2 pr-3">Acciones</th>
                   </tr>
@@ -2707,14 +2980,19 @@ export default function Sarlaft() {
                   {(batchJobsQuery.data || []).map((job: SarlaftBatchJob) => (
                     <tr
                       key={job.id}
-                      className={`border-t border-slate-200 ${selectedBatchJobId === job.id ? 'bg-indigo-50/50' : ''}`}
+                      className={`border-t border-slate-200 ${selectedBatchJobId === job.id ? 'bg-slate-50' : ''}`}
                     >
                       <td className="py-2 pr-3 text-slate-700">{formatDateTimeShort(job.created_at)}</td>
                       <td className="py-2 pr-3 text-slate-700">{job.filename}</td>
-                      <td className="py-2 pr-3 text-slate-700">{job.dataset}</td>
                       <td className="py-2 pr-3 text-slate-700">{batchJobStatusLabel(job.status)}</td>
                       <td className="py-2 pr-3 text-slate-700">{job.processed_records}/{job.total_records}</td>
-                      <td className="py-2 pr-3 text-slate-700">{job.verde_records}/{job.amarillo_records}/{job.rojo_records}</td>
+                      <td className="py-2 pr-3">
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">{job.verde_records}</span>
+                          <span className="inline-flex rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">{job.amarillo_records}</span>
+                          <span className="inline-flex rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-800">{job.rojo_records}</span>
+                        </div>
+                      </td>
                       <td className="py-2 pr-3 text-slate-700">{job.error_records}</td>
                       <td className="py-2 pr-3">
                         <div className="flex gap-2">
@@ -2739,7 +3017,7 @@ export default function Sarlaft() {
                   ))}
                   {!batchJobsQuery.isLoading && (batchJobsQuery.data || []).length === 0 && (
                     <tr>
-                      <td className="py-2 text-slate-500" colSpan={8}>Sin lotes ejecutados aun.</td>
+                      <td className="py-2 text-slate-500" colSpan={7}>Sin lotes ejecutados aún.</td>
                     </tr>
                   )}
                 </tbody>
@@ -2748,44 +3026,80 @@ export default function Sarlaft() {
           </div>
 
           {selectedBatchJobId && (
-            <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
-              <h4 className="text-sm font-semibold text-slate-900">Detalle lote seleccionado</h4>
-              <div className="mt-2 table-shell">
+            <div>
+              <h4 className="mb-2 text-sm font-semibold text-slate-900">Detalle del lote</h4>
+              <div className="table-shell">
                 <table className="table-enterprise text-xs">
                   <thead className="text-left text-slate-500">
                     <tr>
                       <th className="py-2 pr-3">#</th>
-                      <th className="py-2 pr-3">Nombre</th>
+                      <th className="py-2 pr-3">Sujeto</th>
                       <th className="py-2 pr-3">Documento</th>
-                      <th className="py-2 pr-3">Estado</th>
-                      <th className="py-2 pr-3">Riesgo</th>
-                      <th className="py-2 pr-3">Hits</th>
-                      <th className="py-2 pr-3">Cobertura</th>
-                      <th className="py-2 pr-3">Error</th>
-                      <th className="py-2 pr-3">Accion</th>
+                      <th className="py-2 pr-3">Concepto</th>
+                      <th className="py-2 pr-3">Coincidencias</th>
+                      <th className="py-2 pr-3">Acciones</th>
                     </tr>
                   </thead>
                   <tbody>
+                    {batchRowsQuery.isLoading && (
+                      <tr>
+                        <td className="py-2 text-slate-500" colSpan={6}>Cargando filas del lote...</td>
+                      </tr>
+                    )}
+                    {batchRowsQuery.isError && (
+                      <tr>
+                        <td className="py-2 text-rose-700" colSpan={6}>No se pudo cargar el detalle del lote.</td>
+                      </tr>
+                    )}
                     {(batchRowsQuery.data || []).map((row: SarlaftBatchRow) => (
                       <tr key={row.id} className="border-t border-slate-100">
                         <td className="py-2 pr-3 text-slate-700">{row.row_index}</td>
-                        <td className="py-2 pr-3 text-slate-700">{row.full_name || '—'}</td>
-                        <td className="py-2 pr-3 text-slate-700">{`${row.doc_type || ''} ${row.doc_number || ''}`.trim() || '—'}</td>
-                        <td className="py-2 pr-3 text-slate-700">{batchRowStatusLabel(row.status)}</td>
-                        <td className="py-2 pr-3 text-slate-700">{row.risk_level || '—'}</td>
-                        <td className="py-2 pr-3 text-slate-700">{row.hits_count}</td>
-                        <td className="py-2 pr-3 text-slate-700">
-                          CO:{row.source_coverage?.colombia ? 'Si' : 'No'} · ONU:{row.source_coverage?.onu ? 'Si' : 'No'} · OFAC:{row.source_coverage?.ofac ? 'Si' : 'No'} · EU:{row.source_coverage?.europea ? 'Si' : 'No'}
-                        </td>
-                        <td className="py-2 pr-3 text-rose-700">{row.error_detail || 'Sin error'}</td>
                         <td className="py-2 pr-3">
-                          {row.created_manual_check_id ? (
+                          <p className="font-medium text-slate-900">{row.full_name || '—'}</p>
+                          <p className="text-[11px] capitalize text-slate-500">
+                            {row.subject_type === 'juridica' ? 'Persona jurídica' : 'Persona natural'}
+                          </p>
+                        </td>
+                        <td className="py-2 pr-3 text-slate-700">{`${row.doc_type || ''} ${row.doc_number || ''}`.trim() || '—'}</td>
+                        <td className="py-2 pr-3">
+                          {row.status === 'error' ? (
+                            <span className="text-rose-700">{row.error_detail || 'Error al consultar'}</span>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${riskBadgeClass(row.risk_level || 'verde')}`}>
+                                {(row.risk_level || 'verde').toUpperCase()}
+                              </span>
+                              <span className="text-xs font-medium text-slate-700">{row.concept_label || '—'}</span>
+                              {row.coverage_incomplete && (
+                                <span className="inline-flex rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                                  Incompleta
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 text-slate-700">{row.hits_count}</td>
+                        <td className="py-2 pr-3">
+                          {row.alert ? (
+                            <button
+                              className="btn-corporate-muted px-2 py-1 text-[11px]"
+                              onClick={() => {
+                                if (row.alert_id) {
+                                  setDecisionModal({ alertId: row.alert_id });
+                                  return;
+                                }
+                                setSarlaftSeccion('alertas');
+                              }}
+                            >
+                              Ir a DDI
+                            </button>
+                          ) : row.created_manual_check_id ? (
                             <button
                               className="btn-corporate-muted px-2 py-1 text-[11px]"
                               disabled={previewCertificateMutation.isLoading || previewingCertificateId === row.created_manual_check_id}
                               onClick={() => previewCertificateMutation.mutate(row.created_manual_check_id as string)}
                             >
-                              {previewingCertificateId === row.created_manual_check_id ? 'Abriendo...' : 'Previsualizar PDF'}
+                              {previewingCertificateId === row.created_manual_check_id ? 'Abriendo...' : 'Certificado'}
                             </button>
                           ) : (
                             <span className="text-slate-400">—</span>
@@ -2795,7 +3109,7 @@ export default function Sarlaft() {
                     ))}
                     {!batchRowsQuery.isLoading && (batchRowsQuery.data || []).length === 0 && (
                       <tr>
-                        <td className="py-2 text-slate-500" colSpan={9}>Sin filas para este lote.</td>
+                        <td className="py-2 text-slate-500" colSpan={6}>Sin filas para este lote.</td>
                       </tr>
                     )}
                   </tbody>
@@ -2808,9 +3122,15 @@ export default function Sarlaft() {
 
           {sarlaftSeccion === 'consultas' && (
           <>
-          <h3 className="text-base font-semibold text-slate-900 mb-3">
-            Historial reciente
-          </h3>
+          <CollapsibleBandejaHeader
+            title="Historial reciente"
+            hint="Plegado para dejar el asistente limpio. Ábrelo para certificados o DDI de consultas ya hechas."
+            count={consultasRows.length}
+            open={consultasHistorialOpen}
+            onToggle={() => setConsultasHistorialOpen((prev) => !prev)}
+          />
+          {consultasHistorialOpen && (
+          <>
           <div className="table-shell">
             <table className="table-enterprise">
               <thead className="text-left text-slate-500">
@@ -2823,16 +3143,21 @@ export default function Sarlaft() {
                 </tr>
               </thead>
               <tbody>
-                {(manualChecksQuery.data || []).slice(0, 20).map((row) => {
+                {manualChecksQuery.isLoading && (
+                  <tr>
+                    <td className="py-3 text-slate-500" colSpan={5}>Cargando consultas...</td>
+                  </tr>
+                )}
+                {manualChecksQuery.isError && (
+                  <tr>
+                    <td className="py-3 text-rose-700" colSpan={5}>No se pudieron cargar las consultas.</td>
+                  </tr>
+                )}
+                {consultasRowsPage.map((row) => {
                   const hasCertificate = Boolean((row.certificate_code || '').trim() || row.certificate_issued_at);
-                  const rowSospechosa = Boolean(
-                    row.alert_id &&
-                      (internalAlertsQuery.data || []).some(
-                        (alert) =>
-                          alert.id === row.alert_id &&
-                          (alert.decision_status === 'sospechosa' || alert.operation_classification === 'operacion_sospechosa'),
-                      ),
-                  );
+                  const rowDdi = ddiState(row);
+                  const rowSospechosa = rowDdi.sospechosa;
+                  const canIssueCert = hasCertificate || rowDdi.justificada || (!rowDdi.open && !rowSospechosa);
                   return (
                   <tr
                     key={row.id}
@@ -2845,7 +3170,10 @@ export default function Sarlaft() {
                   >
                     <td className="py-2 pr-3">
                       <p className="font-medium text-slate-900">{row.full_name}</p>
-                      <p className="text-[11px] capitalize text-slate-500">{row.subject_type === 'juridica' ? 'Persona jurídica' : 'Persona natural'}</p>
+                      <p className="text-[11px] capitalize text-slate-500">
+                        {row.subject_type === 'juridica' ? 'Persona jurídica' : 'Persona natural'}
+                        {row.notes === 'caja_cobro' ? ' · Caja' : ''}
+                      </p>
                     </td>
                     <td className="py-2 pr-3 text-slate-700">
                       {(row.doc_type || '—') + (row.doc_number ? ` ${row.doc_number}` : '')}
@@ -2866,6 +3194,7 @@ export default function Sarlaft() {
                     <td className="py-2 pr-3 text-slate-500">{formatDateTimeShort(row.created_at)}</td>
                     <td className="py-2 pr-3" onClick={(e) => e.stopPropagation()}>
                       <div className="flex flex-wrap gap-1.5">
+                        {canIssueCert && (
                         <button
                           className="btn-corporate-muted px-2 py-1 text-[11px]"
                           disabled={previewCertificateMutation.isLoading || previewingCertificateId === row.id}
@@ -2877,7 +3206,8 @@ export default function Sarlaft() {
                               ? 'Certificado'
                               : 'Emitir certificado'}
                         </button>
-                        {row.alert_id && row.case_id && !rowSospechosa && (
+                        )}
+                        {row.alert_id && rowDdi.open && (
                           <button
                             className="btn-corporate-muted px-2 py-1 text-[11px]"
                             onClick={() => setDecisionModal({ alertId: row.alert_id as string })}
@@ -2898,7 +3228,7 @@ export default function Sarlaft() {
                   </tr>
                   );
                 })}
-                {!manualChecksQuery.isLoading && (manualChecksQuery.data || []).length === 0 && (
+                {!manualChecksQuery.isLoading && consultasRows.length === 0 && (
                   <tr>
                     <td className="py-3 text-slate-500" colSpan={5}>
                       Sin consultas registradas aún.
@@ -2908,6 +3238,19 @@ export default function Sarlaft() {
               </tbody>
             </table>
           </div>
+          <SarlaftListPager
+            page={consultasPage}
+            pageSize={consultasPageSize}
+            total={consultasRows.length}
+            onPage={setConsultasPage}
+            onPageSize={(size) => {
+              setConsultasPageSize(size);
+              setConsultasPage(1);
+            }}
+            noun="consultas"
+          />
+          </>
+          )}
           </>
           )}
         </div>
@@ -3264,7 +3607,7 @@ export default function Sarlaft() {
               <div className="flex items-center justify-between border-b border-slate-200 bg-white/95 px-4 py-3">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Ayuda oficial</p>
-                  <h3 className="text-base font-semibold text-slate-900">Manual de uso del modulo SARLAFT</h3>
+                  <h3 className="text-base font-semibold text-slate-900">Manual de uso del módulo SARLAFT</h3>
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
@@ -3428,6 +3771,21 @@ export default function Sarlaft() {
                             <p><strong>Nombre:</strong> {c.cliente_full_name || cliente?.full_name || 'N/D'}</p>
                             <p><strong>Correo:</strong> {cliente?.email || 'N/D'}</p>
                             <p><strong>Teléfono:</strong> {cliente?.phone || 'N/D'}</p>
+                            {c.linked_manual_check_id && ((c.risk_level || 'verde') === 'verde' || c.status === 'inusual_justificada') && (
+                              <button
+                                type="button"
+                                className="btn-corporate-muted mt-3 px-3 py-1.5 text-xs"
+                                disabled={
+                                  previewCertificateMutation.isLoading
+                                  || previewingCertificateId === c.linked_manual_check_id
+                                }
+                                onClick={() => previewCertificateMutation.mutate(c.linked_manual_check_id as string)}
+                              >
+                                {previewingCertificateId === c.linked_manual_check_id
+                                  ? 'Abriendo...'
+                                  : 'Certificado de listas'}
+                              </button>
+                            )}
                           </div>
                         </div>
                       </div>
