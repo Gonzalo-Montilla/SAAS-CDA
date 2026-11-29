@@ -247,8 +247,8 @@ export default function SaaSBackoffice() {
   const [tenantCoreCorreo, setTenantCoreCorreo] = useState('');
   const [tenantCoreRepresentante, setTenantCoreRepresentante] = useState('');
   const [tenantCoreCelular, setTenantCoreCelular] = useState('');
-  const [tenantCoreNominaEnabled, setTenantCoreNominaEnabled] = useState(false);
   const [tenantCoreExogenaEnabled, setTenantCoreExogenaEnabled] = useState(false);
+  const [tenantCoreNominaEnabled, setTenantCoreNominaEnabled] = useState(false);
   const [tenantCoreSarlaftEnabled, setTenantCoreSarlaftEnabled] = useState(false);
   const [tenantCoreMotocarroEnabled, setTenantCoreMotocarroEnabled] = useState(false);
   const [tenantCorePreventivaSinFactus, setTenantCorePreventivaSinFactus] = useState(false);
@@ -720,8 +720,8 @@ export default function SaaSBackoffice() {
     setTenantCoreCorreo(profile.correo_electronico || '');
     setTenantCoreRepresentante(profile.nombre_representante || '');
     setTenantCoreCelular(profile.celular || '');
-    setTenantCoreNominaEnabled(Boolean(profile.nomina_enabled));
     setTenantCoreExogenaEnabled(Boolean(profile.exogena_enabled));
+    setTenantCoreNominaEnabled(Boolean(profile.nomina_enabled));
     setTenantCoreSarlaftEnabled(Boolean(profile.sarlaft_enabled));
     setTenantCoreMotocarroEnabled(Boolean(profile.motocarro_enabled));
     setTenantCorePreventivaSinFactus(Boolean(profile.preventiva_sin_factus));
@@ -4319,9 +4319,9 @@ export default function SaaSBackoffice() {
                                 />
                                 <label className="md:col-span-2 flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2">
                                   <div>
-                                    <p className="text-sm font-semibold text-slate-800">Módulo de Nómina</p>
+                                    <p className="text-sm font-semibold text-slate-800">Módulo Nómina</p>
                                     <p className="text-xs text-slate-500">
-                                      Controla si el CDA puede acceder al módulo de nómina.
+                                      Controla acceso al módulo de nómina para el CDA.
                                     </p>
                                   </div>
                                   <button
@@ -4482,8 +4482,8 @@ export default function SaaSBackoffice() {
                                           setTenantCoreCorreo(profile.correo_electronico || '');
                                           setTenantCoreRepresentante(profile.nombre_representante || '');
                                           setTenantCoreCelular(profile.celular || '');
-                                          setTenantCoreNominaEnabled(Boolean(profile.nomina_enabled));
                                           setTenantCoreExogenaEnabled(Boolean(profile.exogena_enabled));
+                                          setTenantCoreNominaEnabled(Boolean(profile.nomina_enabled));
                                           setTenantCoreSarlaftEnabled(Boolean(profile.sarlaft_enabled));
                                           setTenantCoreMotocarroEnabled(Boolean(profile.motocarro_enabled));
                                           setTenantCorePreventivaSinFactus(Boolean(profile.preventiva_sin_factus));
@@ -4552,7 +4552,7 @@ export default function SaaSBackoffice() {
                                         : 'border border-amber-200 bg-amber-50 text-amber-800'
                                     }`}
                                   >
-                                    {tenantProfileQuery.data.nomina_enabled ? 'Habilitada' : 'Deshabilitada'}
+                                    {tenantProfileQuery.data.nomina_enabled ? 'Habilitado' : 'Deshabilitado'}
                                   </span>
                                 </div>
                                 <div className="space-y-1.5">

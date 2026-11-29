@@ -1,1306 +1,1165 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, FileClock, RefreshCw, ReceiptText, X } from 'lucide-react';
-import Layout from '../components/Layout';
-import { useAuth } from '../contexts/AuthContext';
-import type { Usuario } from '../types';
 import {
-  type NominaContrato,
-  type NominaCentroCosto,
-  nominaApi,
-  type NominaDesprendibleVersion,
-  type NominaEmpleado,
-  type NominaLiquidacion,
-  type NominaParametroLegal,
-  type NominaPeriodo,
-} from '../api/nomina';
-import { formatDateTimeShort } from '../utils/formatDate';
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Plus,
+  Printer,
+  Search,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
+import Layout from '../components/Layout';
+import { useBrand } from '../contexts/BrandContext';
+import {
+  payrollApi,
+  type PayrollEmployee,
+  type PayrollEmployeeIn,
+  type PayrollRun,
+  type PayrollSlip,
+  type PayrollSlipPatch,
+} from '../api/payroll';
+import { extractApiErrorMessage } from '../utils/apiError';
+
+const MONTHS = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
+const STATUS_LABEL: Record<string, string> = {
+  por_revisar: 'Por revisar',
+  comprobante: 'Comprobante',
+  lista: 'Lista para enviar',
+  enviada: 'Enviada',
+  aceptada: 'Autorizada',
+  devuelta: 'Devuelta',
+  anulada: 'Anulada',
+};
+
+const CONTRACT_LABEL: Record<PayrollEmployeeIn['contract_type'], string> = {
+  indefinido: 'Término indefinido',
+  fijo: 'Término fijo',
+  obra: 'Obra o labor',
+  aprendizaje: 'Aprendizaje',
+  practicas: 'Prácticas',
+};
+
+const RISK_LABEL: Record<number, string> = {
+  1: 'I — riesgo mínimo',
+  2: 'II — riesgo bajo',
+  3: 'III — riesgo medio',
+  4: 'IV — riesgo alto',
+  5: 'V — riesgo máximo',
+};
+
+type PayslipKind = 'primera' | 'segunda' | 'mes';
+type SlipDraft = {
+  days_worked: number;
+  extra_diurna: number;
+  extra_nocturna: number;
+  extra_domingo: number;
+  incapacity_days: number;
+  loan: number;
+  libranza: number;
+};
 
 function money(v: number): string {
   return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(v);
 }
 
-function dateTime(v?: string | null): string {
-  if (!v) return '—';
-  const formatted = formatDateTimeShort(v);
-  return formatted || '—';
+function daysLabel(v: number): string {
+  return new Intl.NumberFormat('es-CO', { maximumFractionDigits: 1 }).format(Number(v) || 0);
 }
 
-function periodoLabel(p: NominaPeriodo): string {
-  return `${p.anio}-${p.mes} · ${p.estado}`;
+function employeeFullName(emp: PayrollEmployee): string {
+  return [emp.first_name, emp.other_names, emp.first_surname, emp.second_surname].filter(Boolean).join(' ');
 }
 
-function descargarBlob(blob: Blob, filename: string): void {
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.URL.revokeObjectURL(url);
+function draftFromSlip(slip: PayrollSlip): SlipDraft {
+  return {
+    days_worked: Number(slip.days_worked),
+    extra_diurna: Number(slip.extra_diurna),
+    extra_nocturna: Number(slip.extra_nocturna),
+    extra_domingo: Number(slip.extra_domingo),
+    incapacity_days: Number(slip.incapacity_days),
+    loan: Number(slip.loan),
+    libranza: Number(slip.libranza),
+  };
+}
+
+function emptyEmployee(): PayrollEmployeeIn {
+  return {
+    document_type: 'CC',
+    document_number: '',
+    first_name: '',
+    other_names: '',
+    first_surname: '',
+    second_surname: '',
+    cargo: '',
+    contract_type: 'indefinido',
+    entry_date: '',
+    exit_date: '',
+    salary: 0,
+    integral_salary: false,
+    pay_period: 'mes',
+    payment_method: 'efectivo',
+    bank_name: '',
+    account_type: 'ahorros',
+    account_number: '',
+    eps: '',
+    pension_fund: '',
+    arl: '',
+    compensation_fund: '',
+    risk_class: 1,
+    phone: '',
+    address: '',
+    emergency_name: '',
+    emergency_relation: '',
+    emergency_phone: '',
+    email: '',
+  };
+}
+
+function employeeToForm(emp: PayrollEmployee): PayrollEmployeeIn {
+  return {
+    ...emptyEmployee(),
+    ...emp,
+    other_names: emp.other_names || '',
+    second_surname: emp.second_surname || '',
+    cargo: emp.cargo || '',
+    exit_date: emp.exit_date || '',
+    bank_name: emp.bank_name || '',
+    account_number: emp.account_number || '',
+    eps: emp.eps || '',
+    pension_fund: emp.pension_fund || '',
+    arl: emp.arl || '',
+    compensation_fund: emp.compensation_fund || '',
+    phone: emp.phone || '',
+    address: emp.address || '',
+    emergency_name: emp.emergency_name || '',
+    emergency_relation: emp.emergency_relation || '',
+    emergency_phone: emp.emergency_phone || '',
+    email: emp.email || '',
+  };
+}
+
+function cleanPayload(form: PayrollEmployeeIn): PayrollEmployeeIn {
+  const blank = (v?: string | null) => (v && v.trim() ? v.trim() : null);
+  return {
+    ...form,
+    document_number: form.document_number.trim(),
+    other_names: blank(form.other_names),
+    second_surname: blank(form.second_surname),
+    cargo: blank(form.cargo),
+    exit_date: blank(form.exit_date),
+    bank_name: form.payment_method === 'consignacion' ? blank(form.bank_name) : null,
+    account_type: form.payment_method === 'consignacion' ? form.account_type : null,
+    account_number: form.payment_method === 'consignacion' ? blank(form.account_number) : null,
+    eps: blank(form.eps),
+    pension_fund: blank(form.pension_fund),
+    arl: blank(form.arl),
+    compensation_fund: blank(form.compensation_fund),
+    phone: blank(form.phone),
+    address: blank(form.address),
+    emergency_name: blank(form.emergency_name),
+    emergency_relation: blank(form.emergency_relation),
+    emergency_phone: blank(form.emergency_phone),
+    email: blank(form.email),
+  };
+}
+
+function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <label className={`block ${className}`}>
+      <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function FichaSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <h3 className="border-b border-slate-200 pb-1 text-sm font-semibold text-slate-900">{title}</h3>
+      <div className="grid gap-3 sm:grid-cols-2">{children}</div>
+    </section>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="section-card p-4">
+      <p className="kpi-label">{label}</p>
+      <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{value}</p>
+    </div>
+  );
+}
+
+function MoneyRow({ label, value, hideZero }: { label: string; value: number; hideZero?: boolean }) {
+  if (hideZero && !value) return null;
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-0.5">
+      <span className="text-sm text-slate-600">{label}</span>
+      <span className="tabular-nums text-sm font-medium text-slate-900">{money(value)}</span>
+    </div>
+  );
+}
+
+function statusClass(status: string): string {
+  if (status === 'por_revisar') return 'bg-emerald-50 text-emerald-800 ring-emerald-200';
+  if (status === 'comprobante') return 'bg-slate-100 text-slate-700 ring-slate-200';
+  if (status === 'aceptada') return 'bg-sky-50 text-sky-800 ring-sky-200';
+  if (status === 'devuelta' || status === 'anulada') return 'bg-rose-50 text-rose-800 ring-rose-200';
+  return 'bg-amber-50 text-amber-800 ring-amber-200';
+}
+
+function payslipLines(slip: PayrollSlip, kind: PayslipKind) {
+  const sueldoMitad = Math.round(slip.sueldo / 2);
+  const auxilioMitad = Math.round(slip.auxilio / 2);
+  if (kind === 'primera') {
+    return {
+      title: 'Primera quincena',
+      earned: [
+        { label: 'Sueldo (mitad)', value: sueldoMitad },
+        { label: 'Auxilio de transporte (mitad)', value: auxilioMitad },
+      ],
+      deducted: [] as { label: string; value: number }[],
+      totalEarned: slip.primera_quincena,
+      totalDeducted: 0,
+      neto: slip.primera_quincena,
+      note: 'Mitad del sueldo y del auxilio. Los descuentos van en la segunda.',
+    };
+  }
+  if (kind === 'segunda') {
+    const earned = [
+      { label: 'Sueldo (resto)', value: slip.sueldo - sueldoMitad },
+      { label: 'Auxilio de transporte (resto)', value: slip.auxilio - auxilioMitad },
+      { label: 'Hora extra diurna', value: slip.extra_diurna_pago },
+      { label: 'Hora extra nocturna', value: slip.extra_nocturna_pago },
+      { label: 'Domingo o festivo', value: slip.extra_domingo_pago },
+      { label: 'Incapacidad (empresa)', value: slip.incapacidad },
+    ];
+    const deducted = [
+      { label: 'Salud 4%', value: slip.salud },
+      { label: 'Pensión 4%', value: slip.pension },
+      { label: 'Fondo de solidaridad', value: slip.solidaridad },
+      { label: 'Préstamo', value: slip.loan },
+      { label: 'Libranza', value: slip.libranza },
+    ];
+    return {
+      title: 'Segunda quincena',
+      earned,
+      deducted,
+      totalEarned: earned.reduce((s, r) => s + r.value, 0),
+      totalDeducted: deducted.reduce((s, r) => s + r.value, 0),
+      neto: slip.segunda_quincena,
+      note: 'Aquí van extras, incapacidad y todos los descuentos.',
+    };
+  }
+  const earned = [
+    { label: 'Sueldo del periodo', value: slip.sueldo },
+    { label: 'Auxilio de transporte', value: slip.auxilio },
+    { label: 'Hora extra diurna', value: slip.extra_diurna_pago },
+    { label: 'Hora extra nocturna', value: slip.extra_nocturna_pago },
+    { label: 'Domingo o festivo', value: slip.extra_domingo_pago },
+    { label: 'Incapacidad (empresa)', value: slip.incapacidad },
+  ];
+  const deducted = [
+    { label: 'Salud 4%', value: slip.salud },
+    { label: 'Pensión 4%', value: slip.pension },
+    { label: 'Fondo de solidaridad', value: slip.solidaridad },
+    { label: 'Préstamo', value: slip.loan },
+    { label: 'Libranza', value: slip.libranza },
+  ];
+  return {
+    title: 'Mes completo',
+    earned,
+    deducted,
+    totalEarned: slip.devengado,
+    totalDeducted: slip.deducido,
+    neto: slip.neto,
+    note: null as string | null,
+  };
+}
+
+function PayslipModal({
+  run,
+  slip,
+  kind,
+  logoSrc,
+  onKind,
+  onClose,
+}: {
+  run: PayrollRun;
+  slip: PayrollSlip;
+  kind: PayslipKind;
+  logoSrc: string;
+  onKind: (k: PayslipKind) => void;
+  onClose: () => void;
+}) {
+  const monthName = MONTHS[run.month - 1] || '';
+  const lines = payslipLines(slip, kind);
+  const periodLabel = `${lines.title} · ${monthName} ${run.year}`;
+  const quincena = slip.pay_period === 'quincena';
+
+  const printSlip = () => {
+    const earnedRows = lines.earned
+      .filter((r) => r.value)
+      .map((r) => `<tr><td>${r.label}</td><td style="text-align:right">${money(r.value)}</td></tr>`)
+      .join('');
+    const deductedRows = lines.deducted
+      .filter((r) => r.value)
+      .map((r) => `<tr><td>${r.label}</td><td style="text-align:right">${money(r.value)}</td></tr>`)
+      .join('');
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>Desprendible</title>
+      <style>
+        body { font-family: Arial, sans-serif; color: #0f172a; padding: 24px; }
+        h1 { font-size: 18px; margin: 0 0 4px; text-align: center; }
+        .sub { text-align: center; color: #475569; font-size: 12px; margin: 0; }
+        table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+        td { padding: 4px 0; border-bottom: 1px solid #e2e8f0; }
+        .tot { font-weight: 700; }
+        .note { margin-top: 16px; font-size: 12px; color: #475569; }
+      </style></head><body>
+      <h1>Desprendible de nómina</h1>
+      <p class="sub">${run.tenant_name || ''} · NIT ${run.tenant_nit || '—'}</p>
+      <p class="sub">${periodLabel}</p>
+      <p><b>Trabajador:</b> ${slip.employee_name}<br>
+      <b>Documento:</b> ${slip.document_type || 'CC'} ${slip.document_number}<br>
+      <b>Cargo:</b> ${slip.cargo || '—'} · <b>Días:</b> ${slip.days_worked}</p>
+      <table>
+        <tr class="tot"><td>Devengado</td><td></td></tr>
+        ${earnedRows}
+        <tr class="tot"><td>Total devengado</td><td style="text-align:right">${money(lines.totalEarned)}</td></tr>
+        <tr class="tot"><td>Deducciones</td><td></td></tr>
+        ${deductedRows || '<tr><td colspan="2">Ninguna en este comprobante</td></tr>'}
+        <tr class="tot"><td>Total deducido</td><td style="text-align:right">${money(lines.totalDeducted)}</td></tr>
+        <tr class="tot"><td>Neto a pagar</td><td style="text-align:right">${money(lines.neto)}</td></tr>
+      </table>
+      ${lines.note ? `<p class="note">${lines.note}</p>` : ''}
+      <p class="note">${
+        run.payroll_mode === 'manual'
+          ? 'Comprobante interno. No es documento de la DIAN.'
+          : STATUS_LABEL[slip.status] || slip.status
+      }</p>
+      </body></html>`;
+    const w = window.open('', '_blank');
+    if (!w) return;
+    w.document.write(html);
+    w.document.close();
+    w.focus();
+    w.print();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true">
+      <div className="modal-panel w-full max-w-2xl p-5">
+        <div className="modal-header-sticky -mx-5 -mt-5 flex items-start justify-between gap-3 px-5 py-4">
+          <div>
+            <p className="text-lg font-semibold text-slate-900">Desprendible</p>
+            <p className="text-sm text-slate-500">{periodLabel}</p>
+          </div>
+          <button type="button" className="modal-close-btn" onClick={onClose} aria-label="Cerrar">
+            <X className="mx-auto h-5 w-5" />
+          </button>
+        </div>
+
+        {quincena && (
+          <div className="mb-4 flex gap-2">
+            {(['primera', 'segunda', 'mes'] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                className={`module-tab ${kind === k ? 'module-tab-active' : ''}`}
+                onClick={() => onKind(k)}
+              >
+                {k === 'primera' ? 'Primera' : k === 'segunda' ? 'Segunda' : 'Mes'}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="mb-4 flex items-center gap-3 border-b border-slate-100 pb-4">
+            <img src={logoSrc} alt="" className="h-10 w-auto object-contain" />
+            <div>
+              <p className="font-semibold text-slate-900">{run.tenant_name || 'CDA'}</p>
+              <p className="text-xs text-slate-500">NIT {run.tenant_nit || '—'}</p>
+            </div>
+          </div>
+          <p className="text-sm font-semibold text-slate-900">{slip.employee_name}</p>
+          <p className="text-sm text-slate-500">
+            {slip.document_type || 'CC'} {slip.document_number}
+            {slip.cargo ? ` · ${slip.cargo}` : ''} · {slip.days_worked} días
+          </p>
+
+          <div className="mt-4 grid gap-6 sm:grid-cols-2">
+            <div>
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Devengado</p>
+              {lines.earned.map((row) => (
+                <MoneyRow key={row.label} label={row.label} value={row.value} hideZero />
+              ))}
+              <div className="mt-2 border-t border-slate-200 pt-2">
+                <MoneyRow label="Total" value={lines.totalEarned} />
+              </div>
+            </div>
+            <div>
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Deducciones</p>
+              {lines.deducted.some((r) => r.value) ? (
+                lines.deducted.map((row) => <MoneyRow key={row.label} label={row.label} value={row.value} hideZero />)
+              ) : (
+                <p className="text-sm text-slate-500">Ninguna en este comprobante</p>
+              )}
+              <div className="mt-2 border-t border-slate-200 pt-2">
+                <MoneyRow label="Total" value={lines.totalDeducted} />
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 flex items-baseline justify-between border-t border-slate-200 pt-3">
+            <span className="text-sm font-semibold text-slate-700">Neto a pagar</span>
+            <span className="text-xl font-semibold tabular-nums text-slate-900">{money(lines.neto)}</span>
+          </div>
+          {lines.note && <p className="mt-3 text-sm text-slate-500">{lines.note}</p>}
+          <p className="mt-2 text-xs text-slate-500">
+            {run.payroll_mode === 'manual'
+              ? 'Comprobante interno. No es documento de la DIAN.'
+              : STATUS_LABEL[slip.status] || slip.status}
+          </p>
+        </div>
+
+        <div className="modal-footer-sticky -mx-5 flex flex-wrap gap-2 px-5">
+          <button type="button" className="btn-corporate-primary inline-flex items-center gap-2" onClick={printSlip}>
+            <Printer className="h-4 w-4" /> Imprimir
+          </button>
+          <button
+            type="button"
+            className="btn-corporate-muted inline-flex items-center gap-2 px-4"
+            onClick={() =>
+              payrollApi.downloadSlipPdf(run.id, slip.id, `desprendible-${slip.document_number}.pdf`)
+            }
+          >
+            <Download className="h-4 w-4" /> Descargar PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function Nomina() {
-  const now = new Date();
-  const currentYear = `${now.getFullYear()}`;
-  const currentMonth = `${now.getMonth() + 1}`.padStart(2, '0');
-
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  const tenantUser = user && 'tenant_id' in user ? (user as Usuario) : null;
-  const sucursales = tenantUser?.sucursales ?? [];
-  const [periodoId, setPeriodoId] = useState<string>('');
-  const [historialPara, setHistorialPara] = useState<NominaLiquidacion | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [nuevoEmpleado, setNuevoEmpleado] = useState({
-    sucursal_id: '',
-    centro_costo_id: '',
-    codigo_interno: '',
-    documento_tipo: 'CC',
-    documento_numero: '',
-    nombres: '',
-    apellidos: '',
-    email: '',
-    celular: '',
-    fecha_ingreso: '',
+  const brand = useBrand();
+  const now = new Date();
+  const [tab, setTab] = useState<'liquidacion' | 'trabajadores'>('liquidacion');
+  const [year, setYear] = useState(now.getFullYear());
+  const [month, setMonth] = useState(now.getMonth() + 1);
+  const [form, setForm] = useState<PayrollEmployeeIn>(emptyEmployee());
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [fichaOpen, setFichaOpen] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, SlipDraft>>({});
+  const [payslip, setPayslip] = useState<{ slipId: string; kind: PayslipKind } | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const lastCedulaLookup = useRef('');
+
+  const employeesQuery = useQuery({
+    queryKey: ['payroll-employees'],
+    queryFn: () => payrollApi.listEmployees(),
   });
-  const [nuevoContrato, setNuevoContrato] = useState({
-    empleado_id: '',
-    centro_costo_id: '',
-    es_salario_integral: false,
-    tipo_contrato: 'indefinido' as 'fijo' | 'indefinido' | 'obra_labor' | 'aprendizaje' | 'temporal',
-    periodicidad: 'mensual' as 'quincenal' | 'mensual',
-    salario_base: '',
-    fecha_inicio: '',
-    fecha_fin: '',
-    observaciones: '',
-  });
-  const [nuevoPeriodo, setNuevoPeriodo] = useState({
-    anio: currentYear,
-    mes: currentMonth,
-    fecha_inicio: '',
-    fecha_fin: '',
-    fecha_pago: '',
-    observaciones: '',
-  });
-  const [nuevoCentroCosto, setNuevoCentroCosto] = useState({
-    sucursal_id: '',
-    codigo: '',
-    nombre: '',
-    descripcion: '',
-  });
-  const [nuevaNovedad, setNuevaNovedad] = useState({
-    empleado_id: '',
-    tipo: 'devengo' as 'devengo' | 'deduccion',
-    concepto: '',
-    unidades: '1',
-    valor_unitario: '0',
-    valor_total: '0',
-    observaciones: '',
-  });
-  const [filtroLiquidaciones, setFiltroLiquidaciones] = useState({
-    empleado_id: '',
-    sucursal_id: '',
-    centro_costo_id: '',
-  });
-  const [filtroNovedades, setFiltroNovedades] = useState({
-    empleado_id: '',
-    sucursal_id: '',
-    centro_costo_id: '',
-  });
-  const [parametrosLegalesForm, setParametrosLegalesForm] = useState({
-    salario_minimo_mensual: '',
-    auxilio_transporte_mensual: '',
-    uvt: '',
-    tope_ibc_smmlv: '',
-    umbral_exoneracion_smmlv: '',
-    exoneracion_aportes_activa: true,
-    aplica_auxilio_transporte: true,
-    umbral_auxilio_transporte_smmlv: '',
-    aplica_fsp: true,
-    umbral_fsp_smmlv: '',
-    pct_fsp_base: '',
-    aplica_subsistencia: true,
-    aplica_retencion_fuente: false,
-    umbral_retencion_uvt: '',
-    pct_retencion_base: '',
-    pct_ibc_salario_integral: '',
-    pct_salud_empleado: '',
-    pct_pension_empleado: '',
-    pct_salud_empresa: '',
-    pct_pension_empresa: '',
-    pct_arl_empresa: '',
-    pct_caja_empresa: '',
-    pct_sena_empresa: '',
-    pct_icbf_empresa: '',
+  const runQuery = useQuery({
+    queryKey: ['payroll-run', year, month],
+    queryFn: () => payrollApi.currentRun(year, month),
   });
 
-  const periodosQuery = useQuery({
-    queryKey: ['nomina-periodos'],
-    queryFn: () => nominaApi.listarPeriodos(),
-  });
-
-  const periodos = useMemo(
-    () =>
-      [...(periodosQuery.data ?? [])].sort((a, b) => {
-        if (a.anio !== b.anio) return b.anio.localeCompare(a.anio);
-        return b.mes.localeCompare(a.mes);
-      }),
-    [periodosQuery.data]
-  );
-
-  useEffect(() => {
-    if (!periodoId && periodos.length > 0) {
-      setPeriodoId(periodos[0].id);
-    }
-  }, [periodoId, periodos]);
-
-  const liquidacionesQuery = useQuery({
-    queryKey: ['nomina-liquidaciones', periodoId, filtroLiquidaciones],
-    queryFn: () =>
-      nominaApi.listarLiquidacionesPeriodo(periodoId, {
-        empleado_id: filtroLiquidaciones.empleado_id || undefined,
-        sucursal_id: filtroLiquidaciones.sucursal_id || undefined,
-        centro_costo_id: filtroLiquidaciones.centro_costo_id || undefined,
-      }),
-    enabled: Boolean(periodoId),
-  });
-  const empleadosQuery = useQuery({
-    queryKey: ['nomina-empleados'],
-    queryFn: () => nominaApi.listarEmpleados(),
-  });
-  const contratosQuery = useQuery({
-    queryKey: ['nomina-contratos'],
-    queryFn: () => nominaApi.listarContratos(),
-  });
-  const centrosCostoQuery = useQuery({
-    queryKey: ['nomina-centros-costo'],
-    queryFn: () => nominaApi.listarCentrosCosto(),
-  });
-  const parametrosLegalesQuery = useQuery({
-    queryKey: ['nomina-parametros-legales'],
-    queryFn: () => nominaApi.obtenerParametrosLegales(),
-  });
-  const novedadesQuery = useQuery({
-    queryKey: ['nomina-novedades', periodoId, filtroNovedades],
-    queryFn: () =>
-      nominaApi.listarNovedadesPeriodo(periodoId, {
-        empleado_id: filtroNovedades.empleado_id || undefined,
-        sucursal_id: filtroNovedades.sucursal_id || undefined,
-        centro_costo_id: filtroNovedades.centro_costo_id || undefined,
-      }),
-    enabled: Boolean(periodoId),
-  });
-
-  const versionesQuery = useQuery({
-    queryKey: ['nomina-desprendibles-versiones', historialPara?.id],
-    queryFn: () => nominaApi.listarVersionesDesprendible(historialPara!.id),
-    enabled: Boolean(historialPara?.id),
-  });
-
-  const reemitirMutation = useMutation({
-    mutationFn: (liquidacionId: string) => nominaApi.reemitirDesprendible(liquidacionId),
-    onSuccess: (res) => {
-      setFeedback({
-        type: 'success',
-        message: `Desprendible reemitido. Nueva version: v${res.version} (${res.folio}).`,
-      });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-liquidaciones', periodoId] });
-      if (historialPara?.id === res.liquidacion_id) {
-        void queryClient.invalidateQueries({ queryKey: ['nomina-desprendibles-versiones', historialPara.id] });
-      }
-    },
-    onError: () => {
-      setFeedback({ type: 'error', message: 'No se pudo reemitir el desprendible.' });
-    },
-  });
-  const crearPeriodoMutation = useMutation({
-    mutationFn: () =>
-      nominaApi.crearPeriodo({
-        anio: nuevoPeriodo.anio,
-        mes: nuevoPeriodo.mes,
-        fecha_inicio: nuevoPeriodo.fecha_inicio,
-        fecha_fin: nuevoPeriodo.fecha_fin,
-        fecha_pago: nuevoPeriodo.fecha_pago || null,
-        observaciones: nuevoPeriodo.observaciones || null,
-      }),
-    onSuccess: (nuevo) => {
-      setFeedback({ type: 'success', message: 'Periodo creado correctamente.' });
-      setPeriodoId(nuevo.id);
-      void queryClient.invalidateQueries({ queryKey: ['nomina-periodos'] });
-      setNuevoPeriodo((prev) => ({
+  const lookupCedula = useMutation({
+    mutationFn: (documentNumber: string) => payrollApi.lookupCedula(documentNumber),
+    onSuccess: (data, documentNumber) => {
+      lastCedulaLookup.current = documentNumber.replace(/\D/g, '');
+      setForm((prev) => ({
         ...prev,
-        fecha_inicio: '',
-        fecha_fin: '',
-        fecha_pago: '',
-        observaciones: '',
+        document_number: data.document_number || prev.document_number,
+        first_name: data.first_name || prev.first_name,
+        other_names: data.other_names ?? prev.other_names,
+        first_surname: data.first_surname || prev.first_surname,
+        second_surname: data.second_surname ?? prev.second_surname,
+        phone: data.phone || prev.phone,
+        email: data.email || prev.email,
+        address: data.address || prev.address,
       }));
+      setError(null);
+      setFeedback(data.full_name ? `Datos de ${data.full_name} cargados.` : 'Datos de la cédula cargados.');
     },
-    onError: () => {
-      setFeedback({ type: 'error', message: 'No se pudo crear el periodo. Verifica datos y duplicados.' });
-    },
-  });
-  const crearCentroCostoMutation = useMutation({
-    mutationFn: () =>
-      nominaApi.crearCentroCosto({
-        sucursal_id: nuevoCentroCosto.sucursal_id || null,
-        codigo: nuevoCentroCosto.codigo.trim(),
-        nombre: nuevoCentroCosto.nombre.trim(),
-        descripcion: nuevoCentroCosto.descripcion.trim() || null,
-      }),
-    onSuccess: () => {
-      setFeedback({ type: 'success', message: 'Centro de costo creado.' });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-centros-costo'] });
-      setNuevoCentroCosto({ sucursal_id: '', codigo: '', nombre: '', descripcion: '' });
-    },
-    onError: () => setFeedback({ type: 'error', message: 'No se pudo crear el centro de costo.' }),
-  });
-  const actualizarParametrosLegalesMutation = useMutation({
-    mutationFn: () =>
-      nominaApi.actualizarParametrosLegales({
-        salario_minimo_mensual: Number(parametrosLegalesForm.salario_minimo_mensual),
-        auxilio_transporte_mensual: Number(parametrosLegalesForm.auxilio_transporte_mensual),
-        uvt: Number(parametrosLegalesForm.uvt),
-        tope_ibc_smmlv: Number(parametrosLegalesForm.tope_ibc_smmlv),
-        umbral_exoneracion_smmlv: Number(parametrosLegalesForm.umbral_exoneracion_smmlv),
-        exoneracion_aportes_activa: parametrosLegalesForm.exoneracion_aportes_activa,
-        aplica_auxilio_transporte: parametrosLegalesForm.aplica_auxilio_transporte,
-        umbral_auxilio_transporte_smmlv: Number(parametrosLegalesForm.umbral_auxilio_transporte_smmlv),
-        aplica_fsp: parametrosLegalesForm.aplica_fsp,
-        umbral_fsp_smmlv: Number(parametrosLegalesForm.umbral_fsp_smmlv),
-        pct_fsp_base: Number(parametrosLegalesForm.pct_fsp_base),
-        aplica_subsistencia: parametrosLegalesForm.aplica_subsistencia,
-        aplica_retencion_fuente: parametrosLegalesForm.aplica_retencion_fuente,
-        umbral_retencion_uvt: Number(parametrosLegalesForm.umbral_retencion_uvt),
-        pct_retencion_base: Number(parametrosLegalesForm.pct_retencion_base),
-        pct_ibc_salario_integral: Number(parametrosLegalesForm.pct_ibc_salario_integral),
-        pct_salud_empleado: Number(parametrosLegalesForm.pct_salud_empleado),
-        pct_pension_empleado: Number(parametrosLegalesForm.pct_pension_empleado),
-        pct_salud_empresa: Number(parametrosLegalesForm.pct_salud_empresa),
-        pct_pension_empresa: Number(parametrosLegalesForm.pct_pension_empresa),
-        pct_arl_empresa: Number(parametrosLegalesForm.pct_arl_empresa),
-        pct_caja_empresa: Number(parametrosLegalesForm.pct_caja_empresa),
-        pct_sena_empresa: Number(parametrosLegalesForm.pct_sena_empresa),
-        pct_icbf_empresa: Number(parametrosLegalesForm.pct_icbf_empresa),
-      }),
-    onSuccess: () => {
-      setFeedback({ type: 'success', message: 'Parametros legales actualizados.' });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-parametros-legales'] });
-    },
-    onError: () => setFeedback({ type: 'error', message: 'No se pudieron actualizar los parametros legales.' }),
-  });
-  const crearEmpleadoMutation = useMutation({
-    mutationFn: () =>
-      nominaApi.crearEmpleado({
-        sucursal_id: nuevoEmpleado.sucursal_id || null,
-        centro_costo_id: nuevoEmpleado.centro_costo_id || null,
-        codigo_interno: nuevoEmpleado.codigo_interno || null,
-        documento_tipo: nuevoEmpleado.documento_tipo,
-        documento_numero: nuevoEmpleado.documento_numero,
-        nombres: nuevoEmpleado.nombres,
-        apellidos: nuevoEmpleado.apellidos,
-        email: nuevoEmpleado.email || null,
-        celular: nuevoEmpleado.celular || null,
-        fecha_ingreso: nuevoEmpleado.fecha_ingreso,
-      }),
-    onSuccess: () => {
-      setFeedback({ type: 'success', message: 'Empleado creado correctamente.' });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-empleados'] });
-      setNuevoEmpleado({
-        sucursal_id: '',
-        centro_costo_id: '',
-        codigo_interno: '',
-        documento_tipo: 'CC',
-        documento_numero: '',
-        nombres: '',
-        apellidos: '',
-        email: '',
-        celular: '',
-        fecha_ingreso: '',
-      });
-    },
-    onError: () => {
-      setFeedback({ type: 'error', message: 'No se pudo crear el empleado. Revisa documento y datos obligatorios.' });
-    },
-  });
-  const crearContratoMutation = useMutation({
-    mutationFn: () =>
-      nominaApi.crearContrato({
-        empleado_id: nuevoContrato.empleado_id,
-        centro_costo_id: nuevoContrato.centro_costo_id || null,
-        es_salario_integral: nuevoContrato.es_salario_integral,
-        tipo_contrato: nuevoContrato.tipo_contrato,
-        periodicidad: nuevoContrato.periodicidad,
-        salario_base: Number(nuevoContrato.salario_base),
-        fecha_inicio: nuevoContrato.fecha_inicio,
-        fecha_fin: nuevoContrato.fecha_fin || null,
-        observaciones: nuevoContrato.observaciones || null,
-      }),
-    onSuccess: () => {
-      setFeedback({ type: 'success', message: 'Contrato creado correctamente.' });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-contratos'] });
-      setNuevoContrato({
-        empleado_id: '',
-        centro_costo_id: '',
-        es_salario_integral: false,
-        tipo_contrato: 'indefinido',
-        periodicidad: 'mensual',
-        salario_base: '',
-        fecha_inicio: '',
-        fecha_fin: '',
-        observaciones: '',
-      });
-    },
-    onError: () => {
-      setFeedback({ type: 'error', message: 'No se pudo crear el contrato. Verifica empleado y fechas.' });
-    },
-  });
-  const crearNovedadMutation = useMutation({
-    mutationFn: () =>
-      nominaApi.crearNovedad({
-        periodo_id: periodoId,
-        empleado_id: nuevaNovedad.empleado_id,
-        tipo: nuevaNovedad.tipo,
-        concepto: nuevaNovedad.concepto,
-        unidades: Number(nuevaNovedad.unidades),
-        valor_unitario: Number(nuevaNovedad.valor_unitario),
-        valor_total: Number(nuevaNovedad.valor_total),
-        observaciones: nuevaNovedad.observaciones || null,
-      }),
-    onSuccess: () => {
-      setFeedback({ type: 'success', message: 'Novedad registrada.' });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-novedades', periodoId] });
-      setNuevaNovedad({
-        empleado_id: '',
-        tipo: 'devengo',
-        concepto: '',
-        unidades: '1',
-        valor_unitario: '0',
-        valor_total: '0',
-        observaciones: '',
-      });
-    },
-    onError: () => {
-      setFeedback({ type: 'error', message: 'No se pudo registrar la novedad.' });
-    },
-  });
-  const preliquidarMutation = useMutation({
-    mutationFn: () => nominaApi.preliquidarPeriodo(periodoId),
-    onSuccess: (res) => {
-      setFeedback({
-        type: 'success',
-        message: `Preliquidacion OK: ${res.empleados_liquidados} empleados, total neto ${money(res.total_neto_pagar)}.`,
-      });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-periodos'] });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-liquidaciones', periodoId] });
-    },
-    onError: () => {
-      setFeedback({ type: 'error', message: 'No se pudo preliquidar el periodo.' });
-    },
-  });
-  const aprobarMutation = useMutation({
-    mutationFn: () => nominaApi.aprobarPeriodo(periodoId),
-    onSuccess: () => {
-      setFeedback({ type: 'success', message: 'Periodo aprobado.' });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-periodos'] });
-    },
-    onError: () => setFeedback({ type: 'error', message: 'No se pudo aprobar el periodo.' }),
-  });
-  const cerrarMutation = useMutation({
-    mutationFn: () => nominaApi.cerrarPeriodo(periodoId),
-    onSuccess: () => {
-      setFeedback({ type: 'success', message: 'Periodo cerrado.' });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-periodos'] });
-    },
-    onError: () => setFeedback({ type: 'error', message: 'No se pudo cerrar el periodo.' }),
-  });
-  const pagarMutation = useMutation({
-    mutationFn: () => nominaApi.marcarPagadaPeriodo(periodoId),
-    onSuccess: () => {
-      setFeedback({ type: 'success', message: 'Periodo marcado como pagado.' });
-      void queryClient.invalidateQueries({ queryKey: ['nomina-periodos'] });
-    },
-    onError: () => setFeedback({ type: 'error', message: 'No se pudo marcar pagado el periodo.' }),
+    onError: (err) => setError(extractApiErrorMessage(err, 'No se pudo consultar la cédula.')),
   });
 
-  const empleadosById = useMemo(() => {
-    const map = new Map<string, NominaEmpleado>();
-    for (const emp of empleadosQuery.data ?? []) map.set(emp.id, emp);
-    return map;
-  }, [empleadosQuery.data]);
-  const contratosByEmpleado = useMemo(() => {
-    const map = new Map<string, NominaContrato[]>();
-    for (const c of contratosQuery.data ?? []) {
-      const arr = map.get(c.empleado_id) ?? [];
-      arr.push(c);
-      map.set(c.empleado_id, arr);
-    }
-    return map;
-  }, [contratosQuery.data]);
-  const centrosCostoById = useMemo(() => {
-    const map = new Map<string, NominaCentroCosto>();
-    for (const cc of centrosCostoQuery.data ?? []) map.set(cc.id, cc);
-    return map;
-  }, [centrosCostoQuery.data]);
-  const parametrosLegales = useMemo<NominaParametroLegal | null>(
-    () => parametrosLegalesQuery.data ?? null,
-    [parametrosLegalesQuery.data]
-  );
-  const selectedPeriodo = useMemo(
-    () => periodos.find((p) => p.id === periodoId) ?? null,
-    [periodos, periodoId]
-  );
-
-  useEffect(() => {
-    const u = Number(nuevaNovedad.unidades || '0');
-    const vu = Number(nuevaNovedad.valor_unitario || '0');
-    if (!Number.isFinite(u) || !Number.isFinite(vu)) return;
-    setNuevaNovedad((prev) => ({ ...prev, valor_total: String(Math.max(0, u * vu)) }));
-  }, [nuevaNovedad.unidades, nuevaNovedad.valor_unitario]);
-  useEffect(() => {
-    if (!parametrosLegales) return;
-    setParametrosLegalesForm({
-      salario_minimo_mensual: String(parametrosLegales.salario_minimo_mensual ?? ''),
-      auxilio_transporte_mensual: String(parametrosLegales.auxilio_transporte_mensual ?? ''),
-      uvt: String(parametrosLegales.uvt ?? ''),
-      tope_ibc_smmlv: String(parametrosLegales.tope_ibc_smmlv ?? ''),
-      umbral_exoneracion_smmlv: String(parametrosLegales.umbral_exoneracion_smmlv ?? ''),
-      exoneracion_aportes_activa: Boolean(parametrosLegales.exoneracion_aportes_activa),
-      aplica_auxilio_transporte: Boolean(parametrosLegales.aplica_auxilio_transporte),
-      umbral_auxilio_transporte_smmlv: String(parametrosLegales.umbral_auxilio_transporte_smmlv ?? ''),
-      aplica_fsp: Boolean(parametrosLegales.aplica_fsp),
-      umbral_fsp_smmlv: String(parametrosLegales.umbral_fsp_smmlv ?? ''),
-      pct_fsp_base: String(parametrosLegales.pct_fsp_base ?? ''),
-      aplica_subsistencia: Boolean(parametrosLegales.aplica_subsistencia),
-      aplica_retencion_fuente: Boolean(parametrosLegales.aplica_retencion_fuente),
-      umbral_retencion_uvt: String(parametrosLegales.umbral_retencion_uvt ?? ''),
-      pct_retencion_base: String(parametrosLegales.pct_retencion_base ?? ''),
-      pct_ibc_salario_integral: String(parametrosLegales.pct_ibc_salario_integral ?? ''),
-      pct_salud_empleado: String(parametrosLegales.pct_salud_empleado ?? ''),
-      pct_pension_empleado: String(parametrosLegales.pct_pension_empleado ?? ''),
-      pct_salud_empresa: String(parametrosLegales.pct_salud_empresa ?? ''),
-      pct_pension_empresa: String(parametrosLegales.pct_pension_empresa ?? ''),
-      pct_arl_empresa: String(parametrosLegales.pct_arl_empresa ?? ''),
-      pct_caja_empresa: String(parametrosLegales.pct_caja_empresa ?? ''),
-      pct_sena_empresa: String(parametrosLegales.pct_sena_empresa ?? ''),
-      pct_icbf_empresa: String(parametrosLegales.pct_icbf_empresa ?? ''),
-    });
-  }, [parametrosLegales]);
-
-  const descargarActual = async (liq: NominaLiquidacion) => {
-    setDownloadingId(liq.id);
-    try {
-      const { blob, filename } = await nominaApi.descargarDesprendibleActual(liq.id);
-      descargarBlob(blob, filename);
-    } catch {
-      setFeedback({ type: 'error', message: 'No se pudo descargar el desprendible actual.' });
-    } finally {
-      setDownloadingId(null);
-    }
+  const requestCedulaLookup = (raw?: string, { force = false } = {}) => {
+    const digits = (raw ?? form.document_number).replace(/\D/g, '');
+    if (digits.length < 5) return;
+    if (!force && lastCedulaLookup.current === digits) return;
+    if (lookupCedula.isLoading) return;
+    lookupCedula.mutate(digits);
   };
 
-  const descargarVersion = async (version: NominaDesprendibleVersion) => {
-    setDownloadingId(version.id);
-    try {
-      const { blob, filename } = await nominaApi.descargarDesprendibleVersion(version.liquidacion_id, version.version);
-      descargarBlob(blob, filename);
-    } catch {
-      setFeedback({ type: 'error', message: 'No se pudo descargar la version solicitada.' });
-    } finally {
-      setDownloadingId(null);
-    }
+  const closeFicha = () => {
+    setFichaOpen(false);
+    setEditingId(null);
+    lastCedulaLookup.current = '';
+    setForm(emptyEmployee());
+  };
+
+  const openNewFicha = () => {
+    setEditingId(null);
+    lastCedulaLookup.current = '';
+    setForm(emptyEmployee());
+    setFichaOpen(true);
+    setTab('trabajadores');
+    setFeedback(null);
+    setError(null);
+  };
+
+  const openEditFicha = (emp: PayrollEmployee) => {
+    setEditingId(emp.id);
+    lastCedulaLookup.current = emp.document_number.replace(/\D/g, '');
+    setForm(employeeToForm(emp));
+    setFichaOpen(true);
+    setTab('trabajadores');
+    setFeedback(null);
+    setError(null);
+  };
+
+  const saveEmployee = useMutation({
+    mutationFn: () =>
+      editingId ? payrollApi.updateEmployee(editingId, cleanPayload(form)) : payrollApi.createEmployee(cleanPayload(form)),
+    onSuccess: () => {
+      setFeedback(editingId ? 'Trabajador actualizado.' : 'Trabajador creado.');
+      setError(null);
+      closeFicha();
+      queryClient.invalidateQueries({ queryKey: ['payroll-employees'] });
+      queryClient.invalidateQueries({ queryKey: ['payroll-run'] });
+    },
+    onError: (err) => setError(extractApiErrorMessage(err, 'No se pudo guardar el trabajador.')),
+  });
+
+  const patchSlip = useMutation({
+    mutationFn: ({ slipId, payload }: { slipId: string; payload: PayrollSlipPatch }) =>
+      payrollApi.patchSlip(runQuery.data!.id, slipId, payload),
+    onSuccess: (run) => {
+      queryClient.setQueryData(['payroll-run', year, month], run);
+      setError(null);
+      setFeedback('Novedad guardada.');
+    },
+    onError: (err) => setError(extractApiErrorMessage(err, 'No se pudo guardar la novedad.')),
+  });
+
+  const closeRun = useMutation({
+    mutationFn: () => payrollApi.closeRun(runQuery.data!.id),
+    onSuccess: (run) => {
+      queryClient.setQueryData(['payroll-run', year, month], run);
+      setFeedback(
+        run.payroll_mode === 'manual'
+          ? 'Mes cerrado. Los desprendibles quedan como comprobante.'
+          : 'Mes cerrado. Listo para enviar a la DIAN.',
+      );
+    },
+    onError: (err) => setError(extractApiErrorMessage(err, 'No se pudo cerrar el mes.')),
+  });
+
+  const reopenRun = useMutation({
+    mutationFn: () => payrollApi.reopenRun(runQuery.data!.id),
+    onSuccess: (run) => {
+      queryClient.setQueryData(['payroll-run', year, month], run);
+      setFeedback('Mes reabierto. Puede corregir y volver a liquidar.');
+    },
+    onError: (err) => setError(extractApiErrorMessage(err, 'No se pudo reabrir el mes.')),
+  });
+
+  const shiftMonth = (delta: number) => {
+    const d = new Date(year, month - 1 + delta, 1);
+    setYear(d.getFullYear());
+    setMonth(d.getMonth() + 1);
+    setExpandedId(null);
+    setDrafts({});
+  };
+
+  const run = runQuery.data;
+  const open = run?.status === 'abierta';
+  const employees = employeesQuery.data ?? [];
+  const monthName = MONTHS[month - 1] || '';
+  const activeSlip = useMemo(
+    () => (payslip ? run?.slips.find((s) => s.id === payslip.slipId) ?? null : null),
+    [payslip, run],
+  );
+
+  const togglePerson = (slip: PayrollSlip) => {
+    setExpandedId((id) => {
+      const next = id === slip.id ? null : slip.id;
+      if (next) setDrafts((prev) => ({ ...prev, [slip.id]: draftFromSlip(slip) }));
+      return next;
+    });
+  };
+
+  const saveNovedad = (slip: PayrollSlip) => {
+    const draft = drafts[slip.id] ?? draftFromSlip(slip);
+    patchSlip.mutate({
+      slipId: slip.id,
+      payload: {
+        days_worked: draft.days_worked,
+        extra_diurna: draft.extra_diurna,
+        extra_nocturna: draft.extra_nocturna,
+        extra_domingo: draft.extra_domingo,
+        incapacity_days: draft.incapacity_days,
+        loan: draft.loan,
+        libranza: draft.libranza,
+      },
+    });
   };
 
   return (
     <Layout title="Nómina">
-      <div className="max-w-6xl mx-auto space-y-6 animate-fade-in">
-        <section className="module-hero">
-          <p className="module-hero-title">
-            <ReceiptText className="w-5 h-5 text-slate-600" />
-            Desprendibles de nomina
-          </p>
-          <p className="module-hero-subtitle">Control de versiones, reemision y descarga historica por liquidacion.</p>
-        </section>
-
-        {feedback && (
-          <div
-            className={`rounded-xl px-4 py-3 text-sm ${
-              feedback.type === 'success'
-                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                : 'bg-red-50 text-red-800 border border-red-200'
-            }`}
+      <section className="module-tabs mb-4">
+        <div className="flex gap-2" role="tablist" aria-label="Secciones de nómina">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'liquidacion'}
+            className={`module-tab inline-flex items-center gap-2 ${tab === 'liquidacion' ? 'module-tab-active' : ''}`}
+            onClick={() => {
+              setTab('liquidacion');
+              closeFicha();
+            }}
           >
-            {feedback.message}
-          </div>
-        )}
+            <Wallet className="h-4 w-4" /> Liquidación
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'trabajadores'}
+            className={`module-tab inline-flex items-center gap-2 ${tab === 'trabajadores' ? 'module-tab-active' : ''}`}
+            onClick={() => setTab('trabajadores')}
+          >
+            <Users className="h-4 w-4" /> Trabajadores
+          </button>
+        </div>
+      </section>
 
-        <section className="section-card p-5">
-          <div className="flex flex-wrap items-end gap-3 mb-4">
-            <div className="w-full min-w-0 sm:min-w-[280px] sm:w-auto">
-              <label className="block text-xs font-medium text-slate-500 mb-1">Periodo</label>
+      {feedback && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{feedback}</p>}
+      {error && <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{error}</p>}
+
+      {tab === 'trabajadores' && fichaOpen && (
+        <form
+          className="section-card space-y-6 p-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveEmployee.mutate();
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <button type="button" className="mb-1 text-sm font-medium text-slate-600 hover:text-slate-900" onClick={closeFicha}>
+                ← Volver a trabajadores
+              </button>
+              <h2 className="text-xl font-semibold text-slate-900">{editingId ? 'Ficha del trabajador' : 'Nuevo trabajador'}</h2>
+              <p className="text-sm text-slate-500">La ficha se llena una vez. Cada mes solo se anota lo que cambió.</p>
+            </div>
+          </div>
+
+          <FichaSection title="Identidad">
+            <Field label="Tipo de documento">
               <select
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={periodoId}
-                onChange={(e) => setPeriodoId(e.target.value)}
-                disabled={periodosQuery.isLoading || periodos.length === 0}
+                className="input-corporate"
+                value={form.document_type}
+                onChange={(e) => setForm({ ...form, document_type: e.target.value as PayrollEmployeeIn['document_type'] })}
               >
-                {periodos.length === 0 && <option value="">Sin periodos</option>}
-                {periodos.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {periodoLabel(p)}
+                <option value="CC">Cédula</option>
+                <option value="CE">Cédula extranjería</option>
+                <option value="PPT">PPT</option>
+              </select>
+            </Field>
+            <Field label="Número">
+              <div className="relative">
+                <input
+                  className="input-corporate w-full pr-10"
+                  required
+                  minLength={4}
+                  inputMode="numeric"
+                  value={form.document_number}
+                  onChange={(e) => {
+                    lastCedulaLookup.current = '';
+                    setForm({ ...form, document_number: e.target.value });
+                  }}
+                  onBlur={(e) => requestCedulaLookup(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      requestCedulaLookup(form.document_number, { force: true });
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-50"
+                  aria-label="Buscar nombre por cédula"
+                  disabled={lookupCedula.isLoading || form.document_number.replace(/\D/g, '').length < 5}
+                  onClick={() => requestCedulaLookup(form.document_number, { force: true })}
+                >
+                  <Search className="h-4 w-4" />
+                </button>
+              </div>
+              {lookupCedula.isLoading && <p className="mt-1 text-xs text-slate-500">Consultando nombre...</p>}
+            </Field>
+            <Field label="Primer nombre">
+              <input className="input-corporate" required value={form.first_name} onChange={(e) => setForm({ ...form, first_name: e.target.value })} />
+            </Field>
+            <Field label="Otros nombres">
+              <input className="input-corporate" value={form.other_names || ''} onChange={(e) => setForm({ ...form, other_names: e.target.value })} />
+            </Field>
+            <Field label="Primer apellido">
+              <input className="input-corporate" required value={form.first_surname} onChange={(e) => setForm({ ...form, first_surname: e.target.value })} />
+            </Field>
+            <Field label="Segundo apellido">
+              <input className="input-corporate" value={form.second_surname || ''} onChange={(e) => setForm({ ...form, second_surname: e.target.value })} />
+            </Field>
+          </FichaSection>
+
+          <FichaSection title="Contrato">
+            <Field label="Cargo" className="sm:col-span-2">
+              <input className="input-corporate" value={form.cargo || ''} onChange={(e) => setForm({ ...form, cargo: e.target.value })} />
+            </Field>
+            <Field label="Tipo de contrato">
+              <select
+                className="input-corporate"
+                value={form.contract_type}
+                onChange={(e) => setForm({ ...form, contract_type: e.target.value as PayrollEmployeeIn['contract_type'] })}
+              >
+                {Object.entries(CONTRACT_LABEL).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
                   </option>
                 ))}
               </select>
-            </div>
-            <button
-              type="button"
-              className="px-3 py-2 rounded-lg border border-slate-200 text-sm text-slate-700 hover:bg-slate-50 inline-flex items-center gap-2"
-              onClick={() => {
-                void queryClient.invalidateQueries({ queryKey: ['nomina-periodos'] });
-                if (periodoId) void queryClient.invalidateQueries({ queryKey: ['nomina-liquidaciones', periodoId] });
-              }}
-            >
-              <RefreshCw className="w-4 h-4" />
-              Actualizar
-            </button>
-            <button
-              type="button"
-              className="px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-50"
-              onClick={() => preliquidarMutation.mutate()}
-              disabled={!periodoId || selectedPeriodo?.estado !== 'borrador' || preliquidarMutation.isLoading}
-            >
-              Preliquidar
-            </button>
-            <button
-              type="button"
-              className="px-3 py-2 rounded-lg bg-violet-600 text-white text-sm font-medium hover:bg-violet-700 disabled:opacity-50"
-              onClick={() => aprobarMutation.mutate()}
-              disabled={!periodoId || selectedPeriodo?.estado !== 'preliquidada' || aprobarMutation.isLoading}
-            >
-              Aprobar
-            </button>
-            <button
-              type="button"
-              className="px-3 py-2 rounded-lg bg-amber-600 text-white text-sm font-medium hover:bg-amber-700 disabled:opacity-50"
-              onClick={() => cerrarMutation.mutate()}
-              disabled={!periodoId || selectedPeriodo?.estado !== 'aprobada' || cerrarMutation.isLoading}
-            >
-              Cerrar
-            </button>
-            <button
-              type="button"
-              className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
-              onClick={() => pagarMutation.mutate()}
-              disabled={!periodoId || selectedPeriodo?.estado !== 'cerrada' || pagarMutation.isLoading}
-            >
-              Marcar pagada
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-6 gap-3 border-t border-slate-100 pt-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Año</label>
-              <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={nuevoPeriodo.anio}
-                onChange={(e) => setNuevoPeriodo((prev) => ({ ...prev, anio: e.target.value }))}
-                placeholder="2026"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Mes</label>
-              <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={nuevoPeriodo.mes}
-                onChange={(e) => setNuevoPeriodo((prev) => ({ ...prev, mes: e.target.value }))}
-                placeholder="04"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Inicio</label>
-              <input
-                type="date"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={nuevoPeriodo.fecha_inicio}
-                onChange={(e) => setNuevoPeriodo((prev) => ({ ...prev, fecha_inicio: e.target.value }))}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Fin</label>
-              <input
-                type="date"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={nuevoPeriodo.fecha_fin}
-                onChange={(e) => setNuevoPeriodo((prev) => ({ ...prev, fecha_fin: e.target.value }))}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Pago (opcional)</label>
-              <input
-                type="date"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={nuevoPeriodo.fecha_pago}
-                onChange={(e) => setNuevoPeriodo((prev) => ({ ...prev, fecha_pago: e.target.value }))}
-              />
-            </div>
-            <div className="flex items-end">
-              <button
-                type="button"
-                className="w-full px-3 py-2 rounded-lg bg-primary-600 text-white text-sm font-medium hover:bg-primary-700 disabled:opacity-50"
-                disabled={
-                  crearPeriodoMutation.isLoading ||
-                  !nuevoPeriodo.anio.trim() ||
-                  !nuevoPeriodo.mes.trim() ||
-                  !nuevoPeriodo.fecha_inicio ||
-                  !nuevoPeriodo.fecha_fin
-                }
-                onClick={() => crearPeriodoMutation.mutate()}
+            </Field>
+            <Field label="Forma de pago">
+              <select
+                className="input-corporate"
+                value={form.pay_period}
+                onChange={(e) => setForm({ ...form, pay_period: e.target.value as 'mes' | 'quincena' })}
               >
-                {crearPeriodoMutation.isLoading ? 'Creando...' : 'Crear periodo'}
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <section className="section-card p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold text-slate-900">Parametros legales Colombia (tenant)</h2>
-            <span className="text-xs text-slate-500">
-              {parametrosLegales?.updated_at ? `Actualizado: ${dateTime(parametrosLegales.updated_at)}` : 'Base legal'}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" placeholder="SMMLV" value={parametrosLegalesForm.salario_minimo_mensual} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, salario_minimo_mensual: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" placeholder="Aux transporte" value={parametrosLegalesForm.auxilio_transporte_mensual} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, auxilio_transporte_mensual: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" placeholder="UVT" value={parametrosLegalesForm.uvt} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, uvt: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="1" step="0.01" placeholder="Tope IBC SMMLV" value={parametrosLegalesForm.tope_ibc_smmlv} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, tope_ibc_smmlv: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="1" step="0.01" placeholder="Umbral exoneracion SMMLV" value={parametrosLegalesForm.umbral_exoneracion_smmlv} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, umbral_exoneracion_smmlv: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="1" step="0.01" placeholder="Umbral auxilio SMMLV" value={parametrosLegalesForm.umbral_auxilio_transporte_smmlv} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, umbral_auxilio_transporte_smmlv: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="1" step="0.01" placeholder="Umbral FSP SMMLV" value={parametrosLegalesForm.umbral_fsp_smmlv} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, umbral_fsp_smmlv: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% FSP base" value={parametrosLegalesForm.pct_fsp_base} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_fsp_base: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" placeholder="Umbral retención UVT" value={parametrosLegalesForm.umbral_retencion_uvt} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, umbral_retencion_uvt: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% retención base" value={parametrosLegalesForm.pct_retencion_base} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_retencion_base: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% IBC salario integral" value={parametrosLegalesForm.pct_ibc_salario_integral} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_ibc_salario_integral: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% salud empleado" value={parametrosLegalesForm.pct_salud_empleado} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_salud_empleado: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% pension empleado" value={parametrosLegalesForm.pct_pension_empleado} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_pension_empleado: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% salud empresa" value={parametrosLegalesForm.pct_salud_empresa} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_salud_empresa: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% pension empresa" value={parametrosLegalesForm.pct_pension_empresa} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_pension_empresa: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% ARL empresa" value={parametrosLegalesForm.pct_arl_empresa} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_arl_empresa: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% caja empresa" value={parametrosLegalesForm.pct_caja_empresa} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_caja_empresa: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% SENA empresa" value={parametrosLegalesForm.pct_sena_empresa} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_sena_empresa: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" max="1" step="0.00001" placeholder="% ICBF empresa" value={parametrosLegalesForm.pct_icbf_empresa} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, pct_icbf_empresa: e.target.value }))} />
-            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={parametrosLegalesForm.exoneracion_aportes_activa} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, exoneracion_aportes_activa: e.target.checked }))} />
-              Exoneracion salud empresa + SENA + ICBF
-            </label>
-            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={parametrosLegalesForm.aplica_auxilio_transporte} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, aplica_auxilio_transporte: e.target.checked }))} />
-              Aplicar auxilio transporte
-            </label>
-            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={parametrosLegalesForm.aplica_fsp} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, aplica_fsp: e.target.checked }))} />
-              Aplicar FSP
-            </label>
-            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={parametrosLegalesForm.aplica_subsistencia} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, aplica_subsistencia: e.target.checked }))} />
-              Aplicar subsistencia
-            </label>
-            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={parametrosLegalesForm.aplica_retencion_fuente} onChange={(e) => setParametrosLegalesForm((p) => ({ ...p, aplica_retencion_fuente: e.target.checked }))} />
-              Aplicar retención en la fuente
-            </label>
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              className="px-4 py-2 rounded-lg bg-primary-600 text-white text-sm font-medium hover:bg-primary-700 disabled:opacity-50"
-              disabled={actualizarParametrosLegalesMutation.isLoading}
-              onClick={() => actualizarParametrosLegalesMutation.mutate()}
-            >
-              {actualizarParametrosLegalesMutation.isLoading ? 'Guardando...' : 'Guardar parametros legales'}
-            </button>
-          </div>
-        </section>
-
-        <section className="section-card p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold text-slate-900">Novedades del periodo</h2>
-            <span className="text-xs text-slate-500">{periodoId ? `Periodo: ${selectedPeriodo?.anio}-${selectedPeriodo?.mes}` : 'Seleccione periodo'}</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={filtroNovedades.sucursal_id}
-              onChange={(e) => setFiltroNovedades((p) => ({ ...p, sucursal_id: e.target.value }))}
-            >
-              <option value="">Filtrar por sede (todas)</option>
-              {sucursales.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nombre}
-                </option>
-              ))}
-            </select>
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={filtroNovedades.centro_costo_id}
-              onChange={(e) => setFiltroNovedades((p) => ({ ...p, centro_costo_id: e.target.value }))}
-            >
-              <option value="">Filtrar por centro costo (todos)</option>
-              {(centrosCostoQuery.data ?? []).map((cc) => (
-                <option key={cc.id} value={cc.id}>{`${cc.codigo} - ${cc.nombre}`}</option>
-              ))}
-            </select>
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={filtroNovedades.empleado_id}
-              onChange={(e) => setFiltroNovedades((p) => ({ ...p, empleado_id: e.target.value }))}
-            >
-              <option value="">Filtrar por empleado (todos)</option>
-              {(empleadosQuery.data ?? []).map((emp) => (
-                <option key={emp.id} value={emp.id}>{`${emp.nombres} ${emp.apellidos}`}</option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="px-3 py-2 rounded-lg border border-slate-200 text-sm text-slate-700 hover:bg-slate-50"
-              onClick={() => setFiltroNovedades({ empleado_id: '', sucursal_id: '', centro_costo_id: '' })}
-            >
-              Limpiar filtros novedades
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm md:col-span-2"
-              value={nuevaNovedad.empleado_id}
-              onChange={(e) => setNuevaNovedad((p) => ({ ...p, empleado_id: e.target.value }))}
-            >
-              <option value="">Seleccione empleado</option>
-              {(empleadosQuery.data ?? []).map((emp) => (
-                <option key={emp.id} value={emp.id}>{`${emp.nombres} ${emp.apellidos}`}</option>
-              ))}
-            </select>
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={nuevaNovedad.tipo}
-              onChange={(e) => setNuevaNovedad((p) => ({ ...p, tipo: e.target.value as 'devengo' | 'deduccion' }))}
-            >
-              <option value="devengo">Devengo</option>
-              <option value="deduccion">Deduccion</option>
-            </select>
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm md:col-span-2" placeholder="Concepto" value={nuevaNovedad.concepto} onChange={(e) => setNuevaNovedad((p) => ({ ...p, concepto: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" step="0.01" placeholder="Unidades" value={nuevaNovedad.unidades} onChange={(e) => setNuevaNovedad((p) => ({ ...p, unidades: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" step="0.01" placeholder="Valor unitario" value={nuevaNovedad.valor_unitario} onChange={(e) => setNuevaNovedad((p) => ({ ...p, valor_unitario: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="0" step="0.01" placeholder="Valor total" value={nuevaNovedad.valor_total} onChange={(e) => setNuevaNovedad((p) => ({ ...p, valor_total: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm md:col-span-3" placeholder="Observaciones (opcional)" value={nuevaNovedad.observaciones} onChange={(e) => setNuevaNovedad((p) => ({ ...p, observaciones: e.target.value }))} />
-            <div className="md:col-span-2 flex justify-end">
-              <button
-                type="button"
-                className="px-4 py-2 rounded-lg bg-primary-600 text-white text-sm font-medium hover:bg-primary-700 disabled:opacity-50"
-                disabled={
-                  !periodoId ||
-                  crearNovedadMutation.isLoading ||
-                  !nuevaNovedad.empleado_id ||
-                  !nuevaNovedad.concepto.trim() ||
-                  Number(nuevaNovedad.valor_total) <= 0
-                }
-                onClick={() => crearNovedadMutation.mutate()}
-              >
-                {crearNovedadMutation.isLoading ? 'Guardando...' : 'Agregar novedad'}
-              </button>
-            </div>
-          </div>
-          <div className="table-shell">
-            <table className="table-enterprise">
-              <thead className="bg-slate-50 text-left text-slate-600">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Empleado</th>
-                  <th className="px-3 py-2 font-medium">Tipo</th>
-                  <th className="px-3 py-2 font-medium">Concepto</th>
-                  <th className="px-3 py-2 font-medium">Valor</th>
-                  <th className="px-3 py-2 font-medium">Fecha</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(novedadesQuery.data ?? []).map((n) => {
-                  const emp = empleadosById.get(n.empleado_id);
-                  return (
-                    <tr key={n.id}>
-                      <td className="px-3 py-2 text-slate-900">{emp ? `${emp.nombres} ${emp.apellidos}` : n.empleado_id.slice(0, 8)}</td>
-                      <td className="px-3 py-2 text-slate-700">{n.tipo}</td>
-                      <td className="px-3 py-2 text-slate-700">{n.concepto}</td>
-                      <td className="px-3 py-2 text-slate-800 font-medium">{money(n.valor_total)}</td>
-                      <td className="px-3 py-2 text-slate-600">{dateTime(n.created_at)}</td>
-                    </tr>
-                  );
-                })}
-                {periodoId && (novedadesQuery.data ?? []).length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-3 py-4 text-slate-500">Sin novedades en este periodo.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="section-card p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold text-slate-900">Centros de costo</h2>
-            <span className="text-xs text-slate-500">{(centrosCostoQuery.data ?? []).length} registrados</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={nuevoCentroCosto.sucursal_id}
-              onChange={(e) => setNuevoCentroCosto((p) => ({ ...p, sucursal_id: e.target.value }))}
-            >
-              <option value="">Sede (opcional)</option>
-              {sucursales.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nombre}
-                </option>
-              ))}
-            </select>
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Codigo" value={nuevoCentroCosto.codigo} onChange={(e) => setNuevoCentroCosto((p) => ({ ...p, codigo: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Nombre" value={nuevoCentroCosto.nombre} onChange={(e) => setNuevoCentroCosto((p) => ({ ...p, nombre: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Descripcion (opcional)" value={nuevoCentroCosto.descripcion} onChange={(e) => setNuevoCentroCosto((p) => ({ ...p, descripcion: e.target.value }))} />
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              className="px-4 py-2 rounded-lg bg-primary-600 text-white text-sm font-medium hover:bg-primary-700 disabled:opacity-50"
-              disabled={crearCentroCostoMutation.isLoading || !nuevoCentroCosto.codigo.trim() || !nuevoCentroCosto.nombre.trim()}
-              onClick={() => crearCentroCostoMutation.mutate()}
-            >
-              {crearCentroCostoMutation.isLoading ? 'Guardando...' : 'Crear centro de costo'}
-            </button>
-          </div>
-          <div className="table-shell">
-            <table className="table-enterprise">
-              <thead className="bg-slate-50 text-left text-slate-600">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Codigo</th>
-                  <th className="px-3 py-2 font-medium">Nombre</th>
-                  <th className="px-3 py-2 font-medium">Sede</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(centrosCostoQuery.data ?? []).map((cc) => (
-                  <tr key={cc.id}>
-                    <td className="px-3 py-2 text-slate-900 font-medium">{cc.codigo}</td>
-                    <td className="px-3 py-2 text-slate-700">{cc.nombre}</td>
-                    <td className="px-3 py-2 text-slate-600">{sucursales.find((s) => s.id === cc.sucursal_id)?.nombre || 'General'}</td>
-                  </tr>
-                ))}
-                {(centrosCostoQuery.data ?? []).length === 0 && (
-                  <tr>
-                    <td colSpan={3} className="px-3 py-4 text-slate-500">Sin centros de costo registrados.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="section-card p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold text-slate-900">Empleados (hoja de vida basica)</h2>
-            <span className="text-xs text-slate-500">{(empleadosQuery.data ?? []).length} registrados</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={nuevoEmpleado.sucursal_id}
-              onChange={(e) => setNuevoEmpleado((p) => ({ ...p, sucursal_id: e.target.value }))}
-            >
-              <option value="">Sede (opcional)</option>
-              {sucursales.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nombre}
-                </option>
-              ))}
-            </select>
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Codigo interno" value={nuevoEmpleado.codigo_interno} onChange={(e) => setNuevoEmpleado((p) => ({ ...p, codigo_interno: e.target.value }))} />
-            <select className="rounded-lg border border-slate-300 px-3 py-2 text-sm" value={nuevoEmpleado.documento_tipo} onChange={(e) => setNuevoEmpleado((p) => ({ ...p, documento_tipo: e.target.value }))}>
-              <option value="CC">CC</option>
-              <option value="CE">CE</option>
-              <option value="NIT">NIT</option>
-              <option value="TI">TI</option>
-              <option value="PAS">PAS</option>
-            </select>
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Documento" value={nuevoEmpleado.documento_numero} onChange={(e) => setNuevoEmpleado((p) => ({ ...p, documento_numero: e.target.value }))} />
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={nuevoEmpleado.centro_costo_id}
-              onChange={(e) => setNuevoEmpleado((p) => ({ ...p, centro_costo_id: e.target.value }))}
-            >
-              <option value="">Centro de costo (opcional)</option>
-              {(centrosCostoQuery.data ?? []).map((cc) => (
-                <option key={cc.id} value={cc.id}>
-                  {`${cc.codigo} - ${cc.nombre}`}
-                </option>
-              ))}
-            </select>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Fecha ingreso</label>
-              <input className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" type="date" value={nuevoEmpleado.fecha_ingreso} onChange={(e) => setNuevoEmpleado((p) => ({ ...p, fecha_ingreso: e.target.value }))} />
-            </div>
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Nombres" value={nuevoEmpleado.nombres} onChange={(e) => setNuevoEmpleado((p) => ({ ...p, nombres: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Apellidos" value={nuevoEmpleado.apellidos} onChange={(e) => setNuevoEmpleado((p) => ({ ...p, apellidos: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Email" value={nuevoEmpleado.email} onChange={(e) => setNuevoEmpleado((p) => ({ ...p, email: e.target.value }))} />
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Celular" value={nuevoEmpleado.celular} onChange={(e) => setNuevoEmpleado((p) => ({ ...p, celular: e.target.value }))} />
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              className="px-4 py-2 rounded-lg bg-primary-600 text-white text-sm font-medium hover:bg-primary-700 disabled:opacity-50"
-              disabled={
-                crearEmpleadoMutation.isLoading ||
-                !nuevoEmpleado.documento_numero.trim() ||
-                !nuevoEmpleado.nombres.trim() ||
-                !nuevoEmpleado.apellidos.trim() ||
-                !nuevoEmpleado.fecha_ingreso
-              }
-              onClick={() => crearEmpleadoMutation.mutate()}
-            >
-              {crearEmpleadoMutation.isLoading ? 'Guardando...' : 'Crear empleado'}
-            </button>
-          </div>
-          <div className="table-shell">
-            <table className="table-enterprise">
-              <thead className="bg-slate-50 text-left text-slate-600">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Empleado</th>
-                  <th className="px-3 py-2 font-medium">Documento</th>
-                  <th className="px-3 py-2 font-medium">Centro costo</th>
-                  <th className="px-3 py-2 font-medium">Ingreso</th>
-                  <th className="px-3 py-2 font-medium">Contacto</th>
-                  <th className="px-3 py-2 font-medium">Contratos</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(empleadosQuery.data ?? []).map((emp) => (
-                  <tr key={emp.id}>
-                    <td className="px-3 py-2 text-slate-900 font-medium">{`${emp.nombres} ${emp.apellidos}`}</td>
-                    <td className="px-3 py-2 text-slate-700">{`${emp.documento_tipo} ${emp.documento_numero}`}</td>
-                    <td className="px-3 py-2 text-slate-700">{centrosCostoById.get(emp.centro_costo_id || '')?.codigo || '—'}</td>
-                    <td className="px-3 py-2 text-slate-600">{emp.fecha_ingreso || '—'}</td>
-                    <td className="px-3 py-2 text-slate-600">{emp.email || emp.celular || '—'}</td>
-                    <td className="px-3 py-2 text-slate-700">{contratosByEmpleado.get(emp.id)?.length ?? 0}</td>
-                  </tr>
-                ))}
-                {(empleadosQuery.data ?? []).length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="px-3 py-4 text-slate-500">Sin empleados registrados.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section className="section-card p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold text-slate-900">Contratos</h2>
-            <span className="text-xs text-slate-500">{(contratosQuery.data ?? []).length} registrados</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-6 gap-3">
-            <select className="rounded-lg border border-slate-300 px-3 py-2 text-sm md:col-span-2" value={nuevoContrato.empleado_id} onChange={(e) => setNuevoContrato((p) => ({ ...p, empleado_id: e.target.value }))}>
-              <option value="">Seleccione empleado</option>
-              {(empleadosQuery.data ?? []).map((emp) => (
-                <option key={emp.id} value={emp.id}>{`${emp.nombres} ${emp.apellidos} (${emp.documento_numero})`}</option>
-              ))}
-            </select>
-            <select className="rounded-lg border border-slate-300 px-3 py-2 text-sm" value={nuevoContrato.tipo_contrato} onChange={(e) => setNuevoContrato((p) => ({ ...p, tipo_contrato: e.target.value as typeof p.tipo_contrato }))}>
-              <option value="indefinido">Indefinido</option>
-              <option value="fijo">Fijo</option>
-              <option value="obra_labor">Obra/Labor</option>
-              <option value="aprendizaje">Aprendizaje</option>
-              <option value="temporal">Temporal</option>
-            </select>
-            <select className="rounded-lg border border-slate-300 px-3 py-2 text-sm" value={nuevoContrato.periodicidad} onChange={(e) => setNuevoContrato((p) => ({ ...p, periodicidad: e.target.value as typeof p.periodicidad }))}>
-              <option value="mensual">Mensual</option>
-              <option value="quincenal">Quincenal</option>
-            </select>
-            <select className="rounded-lg border border-slate-300 px-3 py-2 text-sm" value={nuevoContrato.centro_costo_id} onChange={(e) => setNuevoContrato((p) => ({ ...p, centro_costo_id: e.target.value }))}>
-              <option value="">Centro costo (opcional)</option>
-              {(centrosCostoQuery.data ?? []).map((cc) => (
-                <option key={cc.id} value={cc.id}>{`${cc.codigo} - ${cc.nombre}`}</option>
-              ))}
-            </select>
-            <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                <option value="mes">Mensual</option>
+                <option value="quincena">Quincenal</option>
+              </select>
+            </Field>
+            <Field label="Fecha de ingreso">
+              <input className="input-corporate" type="date" required value={form.entry_date} onChange={(e) => setForm({ ...form, entry_date: e.target.value })} />
+            </Field>
+            <Field label="Fecha de salida">
+              <input className="input-corporate" type="date" value={form.exit_date || ''} onChange={(e) => setForm({ ...form, exit_date: e.target.value })} />
+            </Field>
+            <Field label="Salario mensual">
               <input
-                type="checkbox"
-                checked={nuevoContrato.es_salario_integral}
-                onChange={(e) => setNuevoContrato((p) => ({ ...p, es_salario_integral: e.target.checked }))}
+                className="input-corporate"
+                type="number"
+                min={1}
+                required
+                value={form.salary || ''}
+                onChange={(e) => setForm({ ...form, salary: Number(e.target.value) })}
               />
+            </Field>
+            <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-700">
+              <input type="checkbox" checked={form.integral_salary} onChange={(e) => setForm({ ...form, integral_salary: e.target.checked })} />
               Salario integral
             </label>
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm" type="number" min="1" placeholder="Salario base" value={nuevoContrato.salario_base} onChange={(e) => setNuevoContrato((p) => ({ ...p, salario_base: e.target.value }))} />
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Fecha inicio contrato</label>
-              <input className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" type="date" value={nuevoContrato.fecha_inicio} onChange={(e) => setNuevoContrato((p) => ({ ...p, fecha_inicio: e.target.value }))} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">Fecha fin (opcional)</label>
-              <input className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" type="date" value={nuevoContrato.fecha_fin} onChange={(e) => setNuevoContrato((p) => ({ ...p, fecha_fin: e.target.value }))} />
-            </div>
-            <input className="rounded-lg border border-slate-300 px-3 py-2 text-sm md:col-span-3" placeholder="Observaciones (opcional)" value={nuevoContrato.observaciones} onChange={(e) => setNuevoContrato((p) => ({ ...p, observaciones: e.target.value }))} />
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              className="px-4 py-2 rounded-lg bg-primary-600 text-white text-sm font-medium hover:bg-primary-700 disabled:opacity-50"
-              disabled={
-                crearContratoMutation.isLoading ||
-                !nuevoContrato.empleado_id ||
-                !nuevoContrato.fecha_inicio ||
-                !nuevoContrato.salario_base ||
-                Number(nuevoContrato.salario_base) <= 0
-              }
-              onClick={() => crearContratoMutation.mutate()}
-            >
-              {crearContratoMutation.isLoading ? 'Guardando...' : 'Crear contrato'}
-            </button>
-          </div>
-          <div className="table-shell">
-            <table className="table-enterprise">
-              <thead className="bg-slate-50 text-left text-slate-600">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Empleado</th>
-                  <th className="px-3 py-2 font-medium">Tipo</th>
-                  <th className="px-3 py-2 font-medium">Periodicidad</th>
-                  <th className="px-3 py-2 font-medium">Centro costo</th>
-                  <th className="px-3 py-2 font-medium">Integral</th>
-                  <th className="px-3 py-2 font-medium">Salario base</th>
-                  <th className="px-3 py-2 font-medium">Inicio</th>
-                  <th className="px-3 py-2 font-medium">Estado</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {(contratosQuery.data ?? []).map((c) => {
-                  const emp = empleadosById.get(c.empleado_id);
-                  return (
-                    <tr key={c.id}>
-                      <td className="px-3 py-2 text-slate-900">{emp ? `${emp.nombres} ${emp.apellidos}` : c.empleado_id.slice(0, 8)}</td>
-                      <td className="px-3 py-2 text-slate-700">{c.tipo_contrato}</td>
-                      <td className="px-3 py-2 text-slate-700">{c.periodicidad}</td>
-                      <td className="px-3 py-2 text-slate-700">{centrosCostoById.get(c.centro_costo_id || '')?.codigo || '—'}</td>
-                      <td className="px-3 py-2 text-slate-700">{c.es_salario_integral ? 'Sí' : 'No'}</td>
-                      <td className="px-3 py-2 text-slate-800 font-medium">{money(c.salario_base)}</td>
-                      <td className="px-3 py-2 text-slate-600">{c.fecha_inicio}</td>
-                      <td className="px-3 py-2 text-slate-700">{c.estado}</td>
-                    </tr>
-                  );
-                })}
-                {(contratosQuery.data ?? []).length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="px-3 py-4 text-slate-500">Sin contratos registrados.</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
+          </FichaSection>
 
-        <section className="section-card overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-100">
-            <h2 className="text-lg font-semibold text-slate-900">Liquidaciones del periodo</h2>
-          </div>
-          <div className="px-5 py-3 border-b border-slate-100 grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50/50">
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={filtroLiquidaciones.sucursal_id}
-              onChange={(e) => setFiltroLiquidaciones((p) => ({ ...p, sucursal_id: e.target.value }))}
-            >
-              <option value="">Filtrar por sede (todas)</option>
-              {sucursales.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nombre}
-                </option>
-              ))}
-            </select>
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={filtroLiquidaciones.centro_costo_id}
-              onChange={(e) => setFiltroLiquidaciones((p) => ({ ...p, centro_costo_id: e.target.value }))}
-            >
-              <option value="">Filtrar por centro costo (todos)</option>
-              {(centrosCostoQuery.data ?? []).map((cc) => (
-                <option key={cc.id} value={cc.id}>{`${cc.codigo} - ${cc.nombre}`}</option>
-              ))}
-            </select>
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={filtroLiquidaciones.empleado_id}
-              onChange={(e) => setFiltroLiquidaciones((p) => ({ ...p, empleado_id: e.target.value }))}
-            >
-              <option value="">Filtrar por empleado (todos)</option>
-              {(empleadosQuery.data ?? []).map((emp) => (
-                <option key={emp.id} value={emp.id}>{`${emp.nombres} ${emp.apellidos}`}</option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="px-3 py-2 rounded-lg border border-slate-200 text-sm text-slate-700 hover:bg-slate-50"
-              onClick={() => setFiltroLiquidaciones({ empleado_id: '', sucursal_id: '', centro_costo_id: '' })}
-            >
-              Limpiar filtros liquidaciones
-            </button>
-          </div>
-
-          {!periodoId && !periodosQuery.isLoading && (
-            <p className="p-5 text-sm text-amber-700">No hay periodos aun. Crea el primero en el bloque superior.</p>
-          )}
-          {periodoId && liquidacionesQuery.isLoading && (
-            <p className="p-5 text-sm text-slate-600">Cargando liquidaciones...</p>
-          )}
-          {periodoId && liquidacionesQuery.isError && (
-            <p className="p-5 text-sm text-red-600">No se pudo cargar el listado de liquidaciones.</p>
-          )}
-          {periodoId && liquidacionesQuery.data && liquidacionesQuery.data.length === 0 && (
-            <p className="p-5 text-sm text-slate-600">No hay liquidaciones para este periodo.</p>
-          )}
-          {periodoId && liquidacionesQuery.data && liquidacionesQuery.data.length > 0 && (
-            <div className="table-shell">
-              <table className="table-enterprise">
-                <thead className="bg-slate-50 text-left text-slate-600">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">Empleado</th>
-                    <th className="px-4 py-3 font-medium">Neto a pagar</th>
-                    <th className="px-4 py-3 font-medium">Folio</th>
-                    <th className="px-4 py-3 font-medium">Version</th>
-                    <th className="px-4 py-3 font-medium">Ultima emision</th>
-                    <th className="px-4 py-3 font-medium">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {liquidacionesQuery.data.map((liq) => (
-                    <tr key={liq.id} className="hover:bg-slate-50/80">
-                      <td className="px-4 py-3 text-slate-700">
-                        {(() => {
-                          const emp = empleadosById.get(liq.empleado_id);
-                          if (!emp) return <span className="font-mono text-xs">{`${liq.empleado_id.slice(0, 8)}...`}</span>;
-                          return (
-                            <div className="min-w-0">
-                              <div className="font-medium text-slate-900 truncate">{`${emp.nombres} ${emp.apellidos}`}</div>
-                              <div className="text-xs text-slate-500">{emp.documento_numero}</div>
-                            </div>
-                          );
-                        })()}
-                      </td>
-                      <td className="px-4 py-3 text-slate-800 font-medium">{money(liq.neto_pagar)}</td>
-                      <td className="px-4 py-3 text-slate-700">{liq.desprendible_folio ?? 'Sin generar'}</td>
-                      <td className="px-4 py-3 text-slate-700">v{liq.desprendible_version || 1}</td>
-                      <td className="px-4 py-3 text-slate-600">{dateTime(liq.desprendible_generated_at)}</td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <button
-                            type="button"
-                            className="p-2 rounded-lg text-primary-600 hover:bg-primary-50"
-                            title="Descargar desprendible actual"
-                            onClick={() => void descargarActual(liq)}
-                            disabled={downloadingId === liq.id}
-                          >
-                            <Download className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            className="p-2 rounded-lg text-indigo-600 hover:bg-indigo-50"
-                            title="Historial de versiones"
-                            onClick={() => setHistorialPara(liq)}
-                          >
-                            <FileClock className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                            onClick={() => reemitirMutation.mutate(liq.id)}
-                            disabled={reemitirMutation.isLoading}
-                          >
-                            Reemitir
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {historialPara && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setHistorialPara(null)}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-100 bg-slate-50">
-              <h2 className="text-lg font-semibold text-slate-900 truncate">
-                Historial desprendible - {historialPara.desprendible_folio ?? historialPara.id.slice(0, 8)}
-              </h2>
-              <button
-                type="button"
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-200/80"
-                onClick={() => setHistorialPara(null)}
+          <FichaSection title="Pago">
+            <Field label="Medio">
+              <select
+                className="input-corporate"
+                value={form.payment_method}
+                onChange={(e) => setForm({ ...form, payment_method: e.target.value as 'efectivo' | 'consignacion' })}
               >
-                <X className="w-5 h-5" />
+                <option value="efectivo">Efectivo</option>
+                <option value="consignacion">Consignación</option>
+              </select>
+            </Field>
+            {form.payment_method === 'consignacion' ? (
+              <>
+                <Field label="Banco">
+                  <input className="input-corporate" value={form.bank_name || ''} onChange={(e) => setForm({ ...form, bank_name: e.target.value })} />
+                </Field>
+                <Field label="Tipo de cuenta">
+                  <select
+                    className="input-corporate"
+                    value={form.account_type || 'ahorros'}
+                    onChange={(e) => setForm({ ...form, account_type: e.target.value as 'ahorros' | 'corriente' })}
+                  >
+                    <option value="ahorros">Ahorros</option>
+                    <option value="corriente">Corriente</option>
+                  </select>
+                </Field>
+                <Field label="Número de cuenta">
+                  <input className="input-corporate" value={form.account_number || ''} onChange={(e) => setForm({ ...form, account_number: e.target.value })} />
+                </Field>
+              </>
+            ) : (
+              <p className="self-end pb-2 text-sm text-slate-500">Se paga en efectivo. No hace falta cuenta.</p>
+            )}
+          </FichaSection>
+
+          <FichaSection title="Seguridad social">
+            <Field label="EPS">
+              <input className="input-corporate" value={form.eps || ''} onChange={(e) => setForm({ ...form, eps: e.target.value })} />
+            </Field>
+            <Field label="Fondo de pensión">
+              <input className="input-corporate" value={form.pension_fund || ''} onChange={(e) => setForm({ ...form, pension_fund: e.target.value })} />
+            </Field>
+            <Field label="ARL">
+              <input className="input-corporate" value={form.arl || ''} onChange={(e) => setForm({ ...form, arl: e.target.value })} />
+            </Field>
+            <Field label="Clase de riesgo">
+              <select className="input-corporate" value={form.risk_class} onChange={(e) => setForm({ ...form, risk_class: Number(e.target.value) })}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>
+                    {RISK_LABEL[n]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Caja de compensación" className="sm:col-span-2">
+              <input className="input-corporate" value={form.compensation_fund || ''} onChange={(e) => setForm({ ...form, compensation_fund: e.target.value })} />
+            </Field>
+          </FichaSection>
+
+          <FichaSection title="Contacto">
+            <Field label="Celular">
+              <input className="input-corporate" value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            </Field>
+            <Field label="Correo">
+              <input className="input-corporate" type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            </Field>
+            <Field label="Dirección" className="sm:col-span-2">
+              <input className="input-corporate" value={form.address || ''} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+            </Field>
+            <Field label="Emergencia: nombre">
+              <input className="input-corporate" value={form.emergency_name || ''} onChange={(e) => setForm({ ...form, emergency_name: e.target.value })} />
+            </Field>
+            <Field label="Parentesco">
+              <input className="input-corporate" value={form.emergency_relation || ''} onChange={(e) => setForm({ ...form, emergency_relation: e.target.value })} />
+            </Field>
+            <Field label="Emergencia: celular" className="sm:col-span-2">
+              <input className="input-corporate" value={form.emergency_phone || ''} onChange={(e) => setForm({ ...form, emergency_phone: e.target.value })} />
+            </Field>
+          </FichaSection>
+
+          <div className="flex gap-2">
+            <button type="submit" className="btn-corporate-primary" disabled={saveEmployee.isLoading}>
+              {saveEmployee.isLoading ? 'Guardando...' : 'Guardar ficha'}
+            </button>
+            <button type="button" className="btn-corporate-muted px-4" onClick={closeFicha}>
+              Cancelar
+            </button>
+          </div>
+        </form>
+      )}
+
+      {tab === 'trabajadores' && !fichaOpen && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <p className="max-w-xl text-sm text-slate-600">
+              La ficha se llena una vez. Cada mes, en Liquidación, solo se anota lo que cambió: extras, incapacidad, préstamo o libranza.
+            </p>
+            <button type="button" className="btn-corporate-primary inline-flex items-center gap-2" onClick={openNewFicha}>
+              <Plus className="h-4 w-4" /> Agregar
+            </button>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {employees.map((emp) => (
+              <button
+                key={emp.id}
+                type="button"
+                className="section-card p-4 text-left hover:border-slate-300"
+                onClick={() => openEditFicha(emp)}
+              >
+                <p className="text-base font-semibold text-slate-900">{employeeFullName(emp)}</p>
+                <p className="text-sm text-slate-600">{emp.cargo || 'Sin cargo'}</p>
+                <p className="mt-2 text-lg font-semibold tabular-nums text-slate-900">{money(emp.salary)}</p>
+                <p className="text-xs text-slate-500">
+                  {emp.document_type} {emp.document_number} · {emp.pay_period === 'quincena' ? 'Quincenal' : 'Mensual'}
+                </p>
               </button>
-            </div>
-            <div className="p-4 overflow-y-auto">
-              {versionesQuery.isLoading && <p className="text-sm text-slate-600">Cargando versiones...</p>}
-              {versionesQuery.isError && <p className="text-sm text-red-600">No se pudo cargar el historial.</p>}
-              {versionesQuery.data && versionesQuery.data.length === 0 && (
-                <p className="text-sm text-slate-600">No hay versiones registradas para esta liquidacion.</p>
-              )}
-              {versionesQuery.data && versionesQuery.data.length > 0 && (
-                <div className="table-shell">
-                  <table className="table-enterprise">
-                    <thead className="bg-slate-50 text-left text-slate-600">
-                      <tr>
-                        <th className="px-3 py-2 font-medium">Version</th>
-                        <th className="px-3 py-2 font-medium">Folio</th>
-                        <th className="px-3 py-2 font-medium">SHA256</th>
-                        <th className="px-3 py-2 font-medium">Motivo</th>
-                        <th className="px-3 py-2 font-medium">Fecha</th>
-                        <th className="px-3 py-2 font-medium" />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {versionesQuery.data.map((v) => (
-                        <tr key={v.id}>
-                          <td className="px-3 py-2 font-mono text-slate-800">v{v.version}</td>
-                          <td className="px-3 py-2 text-slate-700">{v.folio ?? '—'}</td>
-                          <td className="px-3 py-2 text-slate-600 font-mono text-xs">{`${v.pdf_sha256.slice(0, 12)}...`}</td>
-                          <td className="px-3 py-2 text-slate-700">{v.motivo}</td>
-                          <td className="px-3 py-2 text-slate-600">{dateTime(v.generated_at)}</td>
-                          <td className="px-3 py-2">
-                            <button
-                              type="button"
-                              className="text-primary-600 text-xs font-medium hover:underline disabled:opacity-50"
-                              onClick={() => void descargarVersion(v)}
-                              disabled={downloadingId === v.id}
-                            >
-                              Descargar
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
+            ))}
+            {employees.length === 0 && (
+              <div className="section-card p-6 text-sm text-slate-500 sm:col-span-2">
+                Aún no hay trabajadores. Agregue la primera ficha para poder liquidar el mes.
+              </div>
+            )}
           </div>
         </div>
+      )}
+
+      {tab === 'liquidacion' && (
+        <div className="space-y-5">
+          <p className="text-sm text-slate-600">Se liquida y se imprime. El desprendible no es documento de la DIAN.</p>
+
+          <div className="flex items-center justify-center gap-3">
+            <button type="button" className="btn-corporate-muted px-2" onClick={() => shiftMonth(-1)} aria-label="Mes anterior">
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <div className="text-center">
+              <h2 className="text-2xl font-semibold text-slate-900 sm:text-3xl">
+                {monthName} {year}
+              </h2>
+              <p className="text-sm text-slate-500">{run?.status === 'cerrada' ? 'Cerrado' : 'Abierto'}</p>
+            </div>
+            <button type="button" className="btn-corporate-muted px-2" onClick={() => shiftMonth(1)} aria-label="Mes siguiente">
+              <ChevronRight className="h-5 w-5" />
+            </button>
+          </div>
+
+          {runQuery.isLoading && <p className="text-center text-sm text-slate-500">Abriendo el mes...</p>}
+
+          {run && (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <Stat label="Personas" value={String(run.people_count)} />
+              <Stat label="Neto del mes" value={money(run.neto_total || 0)} />
+              <Stat label="Primera quincena" value={money(run.primera_total || 0)} />
+              <Stat label="Segunda quincena" value={money(run.segunda_total || 0)} />
+            </div>
+          )}
+
+          {run && run.people_count > 0 && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="section-card p-5">
+                <h3 className="text-base font-semibold text-slate-900">PILA del CDA</h3>
+                <p className="mb-3 text-sm text-slate-500">Aporte del empleador de este mes. No se descuenta del trabajador.</p>
+                <MoneyRow label="Pensión 12%" value={run.pila_pension || 0} />
+                <MoneyRow label="ARL" value={run.pila_arl || 0} />
+                <MoneyRow label="Caja 4%" value={run.pila_caja || 0} />
+                <MoneyRow label="Salud 8,5%" value={run.pila_salud || 0} />
+                <MoneyRow label="SENA 2%" value={run.pila_sena || 0} />
+                <MoneyRow label="ICBF 3%" value={run.pila_icbf || 0} />
+                <div className="mt-2 border-t border-slate-200 pt-2">
+                  <MoneyRow label="Total PILA" value={run.pila_amount || 0} />
+                </div>
+                {run.exonerado_parafiscales && (
+                  <p className="mt-3 text-sm text-slate-500">
+                    Este mes el CDA está exonerado de salud, SENA e ICBF: ningún salario llega a 10 mínimos.
+                  </p>
+                )}
+              </div>
+              <div className="section-card p-5">
+                <h3 className="text-base font-semibold text-slate-900">Prestaciones causadas</h3>
+                <p className="mb-3 text-sm text-slate-500">Se van acumulando. Todavía no se pagan.</p>
+                <MoneyRow label="Prima del semestre" value={run.prima_amount || 0} />
+                <MoneyRow label="Cesantías del año" value={run.cesantias_amount || 0} />
+                <MoneyRow label="Intereses 12%" value={run.intereses_amount || 0} />
+                <MoneyRow
+                  label={`Vacaciones · ${daysLabel(run.vacaciones_days || 0)} días`}
+                  value={run.vacaciones_amount || 0}
+                />
+                <p className="mt-3 text-sm text-slate-500">
+                  Prima en junio y diciembre. Intereses en enero. Cesantías en febrero. Vacaciones, cuando la persona las tome.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {(run?.slips ?? []).map((slip) => {
+              const expanded = expandedId === slip.id;
+              const draft = drafts[slip.id] ?? draftFromSlip(slip);
+              return (
+                <article key={slip.id} className="section-card overflow-hidden">
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-3 p-4 text-left"
+                    onClick={() => togglePerson(slip)}
+                    aria-expanded={expanded}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-base font-semibold text-slate-900">{slip.employee_name}</p>
+                      <p className="truncate text-sm text-slate-500">
+                        {slip.document_type || 'CC'} {slip.document_number}
+                        {slip.cargo ? ` · ${slip.cargo}` : ''}
+                        {` · ${slip.pay_period === 'quincena' ? 'Quincenal' : 'Mensual'}`}
+                      </p>
+                    </div>
+                    <span className={`hidden rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ring-1 sm:inline ${statusClass(slip.status)}`}>
+                      {STATUS_LABEL[slip.status] || slip.status}
+                    </span>
+                    <span className="text-right">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Neto</span>
+                      <span className="block text-lg font-semibold tabular-nums text-slate-900">{money(slip.neto)}</span>
+                    </span>
+                    <ChevronDown className={`h-5 w-5 shrink-0 text-slate-400 transition ${expanded ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {expanded && (
+                    <div className="space-y-5 border-t border-slate-100 px-4 pb-4 pt-4">
+                      <div className="grid gap-6 md:grid-cols-3">
+                        <div>
+                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Devengado</p>
+                          <MoneyRow label="Sueldo" value={slip.sueldo} />
+                          <MoneyRow label="Auxilio" value={slip.auxilio} hideZero />
+                          <MoneyRow label="Extra diurna" value={slip.extra_diurna_pago} hideZero />
+                          <MoneyRow label="Extra nocturna" value={slip.extra_nocturna_pago} hideZero />
+                          <MoneyRow label="Domingo o festivo" value={slip.extra_domingo_pago} hideZero />
+                          <MoneyRow label="Incapacidad" value={slip.incapacidad} hideZero />
+                          <div className="mt-2 border-t border-slate-200 pt-2">
+                            <MoneyRow label="Total" value={slip.devengado} />
+                          </div>
+                        </div>
+                        <div>
+                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Deducciones</p>
+                          <MoneyRow label="Salud 4%" value={slip.salud} />
+                          <MoneyRow label="Pensión 4%" value={slip.pension} />
+                          <MoneyRow label="Solidaridad" value={slip.solidaridad} hideZero />
+                          <MoneyRow label="Préstamo" value={slip.loan} hideZero />
+                          <MoneyRow label="Libranza" value={slip.libranza} hideZero />
+                          <div className="mt-2 border-t border-slate-200 pt-2">
+                            <MoneyRow label="Total" value={slip.deducido} />
+                          </div>
+                        </div>
+                        <div>
+                          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">A pagar</p>
+                          {slip.pay_period === 'quincena' && (
+                            <>
+                              <MoneyRow label="Primera quincena" value={slip.primera_quincena} />
+                              <MoneyRow label="Segunda quincena" value={slip.segunda_quincena} />
+                            </>
+                          )}
+                          <MoneyRow label="Neto del mes" value={slip.neto} />
+                          <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Causado</p>
+                          <MoneyRow label="Prima" value={slip.prima_causada || 0} />
+                          <MoneyRow label="Cesantías" value={slip.cesantias_causadas || 0} />
+                          <MoneyRow
+                            label={`Vacaciones · ${daysLabel(slip.vacaciones_dias || 0)} d`}
+                            value={slip.vacaciones_causadas || 0}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <p className="mb-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Novedad del mes</p>
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                          {(
+                            [
+                              ['days_worked', 'Días trabajados', '1'],
+                              ['extra_diurna', 'Hora extra diurna', '0.01'],
+                              ['extra_nocturna', 'Hora extra nocturna', '0.01'],
+                              ['extra_domingo', 'Domingo o festivo', '0.01'],
+                              ['incapacity_days', 'Días de incapacidad', '1'],
+                              ['loan', 'Préstamo', '1'],
+                              ['libranza', 'Libranza', '1'],
+                            ] as const
+                          ).map(([field, label, step]) => (
+                            <Field key={field} label={label}>
+                              <input
+                                className="input-corporate"
+                                type="number"
+                                step={step}
+                                min={0}
+                                disabled={!open}
+                                value={draft[field]}
+                                onChange={(e) =>
+                                  setDrafts((prev) => ({
+                                    ...prev,
+                                    [slip.id]: { ...draft, [field]: Number(e.target.value) },
+                                  }))
+                                }
+                              />
+                            </Field>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {open && (
+                          <button
+                            type="button"
+                            className="btn-corporate-primary"
+                            disabled={patchSlip.isLoading}
+                            onClick={() => saveNovedad(slip)}
+                          >
+                            {patchSlip.isLoading ? 'Guardando...' : 'Guardar novedad'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn-corporate-muted px-4"
+                          onClick={() =>
+                            setPayslip({
+                              slipId: slip.id,
+                              kind: slip.pay_period === 'quincena' ? 'primera' : 'mes',
+                            })
+                          }
+                        >
+                          Ver desprendible
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+            {run && run.slips.length === 0 && (
+              <div className="section-card p-6 text-sm text-slate-500">
+                No hay personas en este mes. Cree la ficha en Trabajadores con fecha de ingreso.
+              </div>
+            )}
+          </div>
+
+          {run && run.people_count > 0 && (
+            <div className="pt-2">
+              {open ? (
+                <button
+                  type="button"
+                  className="btn-corporate-primary w-full py-3"
+                  disabled={closeRun.isLoading}
+                  onClick={() => {
+                    if (window.confirm('¿Cerrar este mes? En modo manual no se envía a la DIAN.')) closeRun.mutate();
+                  }}
+                >
+                  {closeRun.isLoading ? 'Cerrando...' : `Cerrar ${monthName.toLowerCase()}`}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-corporate-muted w-full py-3"
+                  disabled={reopenRun.isLoading}
+                  onClick={() => reopenRun.mutate()}
+                >
+                  {reopenRun.isLoading ? 'Reabriendo...' : 'Reabrir mes'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {payslip && run && activeSlip && (
+        <PayslipModal
+          run={run}
+          slip={activeSlip}
+          kind={payslip.kind}
+          logoSrc={brand.logoSrc}
+          onKind={(kind) => setPayslip({ ...payslip, kind })}
+          onClose={() => setPayslip(null)}
+        />
       )}
     </Layout>
   );

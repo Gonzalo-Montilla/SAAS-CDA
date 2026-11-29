@@ -258,7 +258,7 @@ function App() {
               element={
                 <ProtectedRoute
                   requiredScope="tenant"
-                  requiredTenantRoles={['gerente', 'administrador', 'contador']}
+                  requiredTenantRoles={['gerente', 'administrador']}
                   requireNominaEnabled
                 >
                   <Nomina />

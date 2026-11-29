@@ -24,9 +24,9 @@ import {
   CalendarClock,
   FileStack,
   BookUser,
-  ReceiptText,
   FileSpreadsheet,
   Megaphone,
+  Banknote,
 } from 'lucide-react';
 const WIZARD_KEY = 'cdasoft_sedes_wizard_dismissed';
 
@@ -38,27 +38,26 @@ export default function Dashboard() {
   const [wizardNombre, setWizardNombre] = useState('');
   const [wizardBusy, setWizardBusy] = useState(false);
   const [wizardError, setWizardError] = useState<string | null>(null);
-  const [showNominaBlockedModal, setShowNominaBlockedModal] = useState(false);
   const [showExogenaBlockedModal, setShowExogenaBlockedModal] = useState(false);
   const [showSarlaftBlockedModal, setShowSarlaftBlockedModal] = useState(false);
+  const [showNominaBlockedModal, setShowNominaBlockedModal] = useState(false);
 
   const tenantUser: Usuario | null =
     user && 'tenant_id' in user ? (user as Usuario) : null;
-  const nominaEnabled = Boolean(tenantUser?.tenant_nomina_enabled);
   const exogenaEnabled = Boolean(tenantUser?.tenant_exogena_enabled);
   const sarlaftEnabled = Boolean(tenantUser?.tenant_sarlaft_enabled);
+  const nominaEnabled = Boolean(tenantUser?.tenant_nomina_enabled);
   const canOpenSarlaft =
     tenantUser?.rol === 'oficial_cumplimiento' || isGerenteOrAdmin(tenantUser?.rol);
   const canAccessAdminFinanceModules =
     tenantUser?.rol === 'contador' || isGerenteOrAdmin(tenantUser?.rol);
 
   useEffect(() => {
-    const navState = location.state as { nominaLocked?: boolean; exogenaLocked?: boolean; sarlaftLocked?: boolean } | null;
-    if (navState?.nominaLocked) {
-      setShowNominaBlockedModal(true);
-      navigate(location.pathname, { replace: true, state: null });
-      return;
-    }
+    const navState = location.state as {
+      exogenaLocked?: boolean;
+      sarlaftLocked?: boolean;
+      nominaLocked?: boolean;
+    } | null;
     if (navState?.exogenaLocked) {
       setShowExogenaBlockedModal(true);
       navigate(location.pathname, { replace: true, state: null });
@@ -66,6 +65,11 @@ export default function Dashboard() {
     }
     if (navState?.sarlaftLocked) {
       setShowSarlaftBlockedModal(true);
+      navigate(location.pathname, { replace: true, state: null });
+      return;
+    }
+    if (navState?.nominaLocked) {
+      setShowNominaBlockedModal(true);
       navigate(location.pathname, { replace: true, state: null });
     }
   }, [location.pathname, location.state, navigate]);
@@ -318,24 +322,26 @@ export default function Dashboard() {
                 </p>
               </button>
 
-              <button
-                onClick={() => {
-                  if (!nominaEnabled) {
-                    setShowNominaBlockedModal(true);
-                    return;
-                  }
-                  navigate('/nomina');
-                }}
-                className="card-pos text-left group animate-fade-in animate-delay-300"
-              >
-                <div className="module-tile-icon">
-                  <ReceiptText className="w-8 h-8" />
-                </div>
-                <h3 className="text-xl font-bold text-slate-900 mb-2">Nómina</h3>
-                <p className="text-slate-600 text-sm">
-                  Gestión de periodos, liquidaciones y desprendibles de pago
-                </p>
-              </button>
+              {isGerenteOrAdmin(user?.rol) && (
+                <button
+                  onClick={() => {
+                    if (!nominaEnabled) {
+                      setShowNominaBlockedModal(true);
+                      return;
+                    }
+                    navigate('/nomina');
+                  }}
+                  className="card-pos text-left group animate-fade-in animate-delay-300"
+                >
+                  <div className="module-tile-icon">
+                    <Banknote className="w-8 h-8" />
+                  </div>
+                  <h3 className="text-xl font-bold text-slate-900 mb-2">Nómina</h3>
+                  <p className="text-slate-600 text-sm">
+                    Trabajadores, liquidación del mes y desprendibles
+                  </p>
+                </button>
+              )}
 
               <button
                 onClick={() => {
@@ -547,6 +553,7 @@ export default function Dashboard() {
           navigate('/soporte');
         }}
       />
+
     </div>
   );
 }

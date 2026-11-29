@@ -25,7 +25,7 @@ from app.api.v1.endpoints import (
     documentos,
     proveedores_catalogo,
     dse_retencion_motor,
-    nomina,
+    payroll,
     runt_metricas,
     grok_metricas,
     campanas,
@@ -63,7 +63,7 @@ api_router.include_router(
 api_router.include_router(
     dse_retencion_motor.router, prefix="/dse-retencion", tags=["dse-retencion"]
 )
-api_router.include_router(nomina.router, prefix="/nomina", tags=["nomina"])
+api_router.include_router(payroll.router, prefix="/payroll", tags=["payroll"])
 api_router.include_router(sarlaft.router, prefix="/sarlaft", tags=["sarlaft"])
 api_router.include_router(sarlaft.public_router, prefix="/sarlaft", tags=["sarlaft-public"])
 api_router.include_router(runt_metricas.router, prefix="/runt-metricas", tags=["runt-metricas"])

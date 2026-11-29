@@ -363,6 +363,24 @@ class Settings(BaseSettings):
     XAI_OUTPUT_USD_PER_MILLION: float = Field(default=2.50, ge=0.0, env="XAI_OUTPUT_USD_PER_MILLION")
     XAI_TARJETA_FALLBACK_USD: float = Field(default=0.008, ge=0.0, env="XAI_TARJETA_FALLBACK_USD")
     XAI_WHATSAPP_FALLBACK_USD: float = Field(default=0.0004, ge=0.0, env="XAI_WHATSAPP_FALLBACK_USD")
+
+    # e-Misión Integra — nómina electrónica (corte 3). Corte 1 no las usa; deben existir
+    # para que el .env no tumbe el arranque (extra_forbidden).
+    EMISION_SSO_URL: str = Field(default="https://sso.emision.co/oauth/token", env="EMISION_SSO_URL")
+    EMISION_PAYROLL_TEST_URL: str = Field(
+        default="https://api.payroll.emision.co/api/v1/service/payrolls/test",
+        env="EMISION_PAYROLL_TEST_URL",
+    )
+    EMISION_PAYROLL_PROD_URL: str = Field(
+        default="https://api.payroll.emision.co/api/v1/service/payrolls/production",
+        env="EMISION_PAYROLL_PROD_URL",
+    )
+    EMISION_CLIENT_ID: str = Field(default="", env="EMISION_CLIENT_ID")
+    EMISION_CLIENT_SECRET: str = Field(default="", env="EMISION_CLIENT_SECRET")
+    EMISION_USERNAME: str = Field(default="", env="EMISION_USERNAME")
+    EMISION_PASSWORD: str = Field(default="", env="EMISION_PASSWORD")
+    EMISION_SOFTWARE_ID: str = Field(default="", env="EMISION_SOFTWARE_ID")
+    EMISION_SOFTWARE_PIN: str = Field(default="", env="EMISION_SOFTWARE_PIN")
     
     class Config:
         env_file = ".env"

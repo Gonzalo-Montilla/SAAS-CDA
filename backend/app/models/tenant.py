@@ -40,6 +40,8 @@ class Tenant(Base):
     next_billing_at = Column(DateTime, nullable=True)
     last_payment_at = Column(DateTime, nullable=True)
     nomina_enabled = Column(Boolean, nullable=False, default=False)
+    payroll_mode = Column(String(20), nullable=False, default="manual")
+    payroll_documents = Column(Integer, nullable=False, default=0)
     sarlaft_enabled = Column(Boolean, nullable=False, default=False)
     exogena_enabled = Column(Boolean, nullable=False, default=False)
     motocarro_enabled = Column(Boolean, nullable=False, default=False)
