@@ -572,6 +572,11 @@ function PayslipModal({
                         </span>
                       </div>
                       <p className="mt-2 break-all font-mono text-[11px] leading-4 text-slate-800">{slip.cune}</p>
+                      {slip.pending_adjust && (
+                        <p className="mt-2 text-xs text-amber-800">
+                          Hay una corrección sin enviar. Este código sigue vigente.
+                        </p>
+                      )}
                       {slip.cune_qr_url && (
                         <a
                           className="mt-2 inline-block text-xs font-semibold text-brand-700 hover:underline"
@@ -728,9 +733,14 @@ export default function Nomina() {
   const patchSlip = useMutation({
     mutationFn: ({ slipId, payload }: { slipId: string; payload: PayrollSlipPatch }) =>
       payrollApi.patchSlip(runQuery.data!.id, slipId, payload),
-    onSuccess: (run) => {
+    onSuccess: (run, vars) => {
       queryClient.setQueryData(['payroll-run', year, month], run);
-      showToast('success', 'Novedad', 'Novedad guardada.');
+      const saved = run.slips.find((item) => item.id === vars.slipId);
+      if (saved?.pending_adjust) {
+        showToast('success', 'Corrección', 'Corrección guardada. Envíe la nota de ajuste para que la DIAN la autorice.');
+      } else {
+        showToast('success', 'Novedad', 'Novedad guardada.');
+      }
     },
     onError: (err) => showToast('error', 'Novedad', extractApiErrorMessage(err, 'No se pudo guardar la novedad.')),
   });
@@ -789,6 +799,27 @@ export default function Nomina() {
       showToast('success', 'Pago', labels[kind]);
     },
     onError: (err) => showToast('error', 'Pago', extractApiErrorMessage(err, 'No se pudo registrar el pago.')),
+  });
+
+  const adjustSlip = useMutation({
+    mutationFn: ({ slipId, kind }: { slipId: string; kind: 'reemplazar' | 'eliminar' }) =>
+      payrollApi.adjustSlip(runQuery.data!.id, slipId, kind),
+    onSuccess: (run, vars) => {
+      queryClient.setQueryData(['payroll-run', year, month], run);
+      const saved = run.slips.find((item) => item.id === vars.slipId);
+      if (saved?.dian_note && /rechaz/i.test(saved.dian_note)) {
+        showToast('error', 'DIAN', saved.dian_note);
+      } else if (saved?.status === 'anulada') {
+        showToast('success', 'DIAN', 'La DIAN autorizó la anulación. Ese documento ya no está vigente.');
+      } else if (saved?.status === 'aceptada' && saved.cune && !saved.pending_adjust && vars.kind === 'reemplazar') {
+        showToast('success', 'DIAN', 'La DIAN autorizó la nota de ajuste. El código del mes quedó reemplazado.');
+      } else if (vars.kind === 'eliminar') {
+        showToast('success', 'DIAN', 'Nota de anulación enviada. El documento anterior sigue vigente hasta que la DIAN responda.');
+      } else {
+        showToast('success', 'DIAN', 'Nota de ajuste enviada. El código anterior sigue vigente hasta que la DIAN autorice la nota.');
+      }
+    },
+    onError: (err) => showToast('error', 'DIAN', extractApiErrorMessage(err, 'No se pudo enviar la nota de ajuste.')),
   });
 
   const sendSlip = useMutation({
@@ -1270,6 +1301,7 @@ export default function Nomina() {
             {(run?.slips ?? []).map((slip) => {
               const expanded = expandedId === slip.id;
               const draft = drafts[slip.id] ?? draftFromSlip(slip);
+              const canEdit = Boolean(open || slip.status === 'aceptada');
               return (
                 <article key={slip.id} className={`vehicle-card overflow-hidden border-l-4 !p-0 ${statusBarClass(slip.status)}`}>
                   <button
@@ -1287,8 +1319,15 @@ export default function Nomina() {
                         {` · ${slip.pay_period === 'quincena' ? 'Quincenal' : 'Mensual'}`}
                       </p>
                     </div>
-                    <span className={`hidden rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide sm:inline ${statusClass(slip.status)}`}>
-                      {STATUS_LABEL[slip.status] || slip.status}
+                    <span className="hidden items-center gap-2 sm:flex">
+                      <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${statusClass(slip.status)}`}>
+                        {STATUS_LABEL[slip.status] || slip.status}
+                      </span>
+                      {slip.pending_adjust && slip.status === 'aceptada' && (
+                        <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-800 ring-1 ring-amber-200">
+                          Corrección
+                        </span>
+                      )}
                     </span>
                     <span className="text-right">
                       <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Neto</span>
@@ -1359,7 +1398,7 @@ export default function Nomina() {
                                 type="number"
                                 step={step}
                                 min={0}
-                                disabled={!open}
+                                disabled={!canEdit}
                                 value={draft[field]}
                                 onChange={(e) =>
                                   setDrafts((prev) => ({
@@ -1373,15 +1412,24 @@ export default function Nomina() {
                         </div>
                       </div>
 
+                      {slip.pending_adjust && slip.status === 'aceptada' && (
+                        <p className="text-sm text-amber-800">
+                          Hay una corrección sin enviar. El código DIAN vigente no cambia hasta que la nota de ajuste sea autorizada.
+                        </p>
+                      )}
                       <div className="flex flex-wrap gap-2">
-                        {open && (
+                        {canEdit && (
                           <button
                             type="button"
                             className="btn-corporate-primary"
                             disabled={patchSlip.isLoading}
                             onClick={() => saveNovedad(slip)}
                           >
-                            {patchSlip.isLoading ? 'Guardando...' : 'Guardar novedad'}
+                            {patchSlip.isLoading
+                              ? 'Guardando...'
+                              : slip.status === 'aceptada'
+                                ? 'Guardar corrección'
+                                : 'Guardar novedad'}
                           </button>
                         )}
                         <button
@@ -1396,6 +1444,42 @@ export default function Nomina() {
                         >
                           Ver desprendible
                         </button>
+                        {!open && run.can_send_dian && slip.status === 'aceptada' && slip.pending_adjust && (
+                          <button
+                            type="button"
+                            className="btn-corporate-primary"
+                            disabled={adjustSlip.isLoading}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `¿Enviar la nota de ajuste de ${slip.employee_name}? Reemplaza el documento autorizado. Si la DIAN la rechaza, queda el código anterior.`,
+                                )
+                              ) {
+                                adjustSlip.mutate({ slipId: slip.id, kind: 'reemplazar' });
+                              }
+                            }}
+                          >
+                            Enviar nota de ajuste
+                          </button>
+                        )}
+                        {!open && run.can_send_dian && slip.status === 'aceptada' && (
+                          <button
+                            type="button"
+                            className="btn-corporate-muted px-4"
+                            disabled={adjustSlip.isLoading}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `¿Anular en la DIAN el documento de ${slip.employee_name}? No se borra: se envía una nota que lo deja sin efecto. Si la DIAN la rechaza, el documento sigue vigente.`,
+                                )
+                              ) {
+                                adjustSlip.mutate({ slipId: slip.id, kind: 'eliminar' });
+                              }
+                            }}
+                          >
+                            Anular en la DIAN
+                          </button>
+                        )}
                         {!open && run.can_send_dian && slip.status !== 'aceptada' && (
                           <button
                             type="button"
@@ -1404,14 +1488,22 @@ export default function Nomina() {
                             onClick={() => {
                               if (
                                 window.confirm(
-                                  `¿Enviar el documento del mes de ${slip.employee_name} a la DIAN?`,
+                                  slip.status === 'enviada'
+                                    ? `¿Consultar en la DIAN el documento de ${slip.employee_name}?`
+                                    : `¿Enviar el documento del mes de ${slip.employee_name} a la DIAN?`,
                                 )
                               ) {
                                 sendSlip.mutate(slip.id);
                               }
                             }}
                           >
-                            {slip.status === 'enviada' ? 'Consultar documento' : 'Enviar a la DIAN'}
+                            {slip.status === 'enviada'
+                              ? slip.adjust_kind
+                                ? 'Consultar nota de ajuste'
+                                : 'Consultar documento'
+                              : slip.status === 'anulada'
+                                ? 'Enviar de nuevo a la DIAN'
+                                : 'Enviar a la DIAN'}
                           </button>
                         )}
                       </div>

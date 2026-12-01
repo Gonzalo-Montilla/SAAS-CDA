@@ -110,7 +110,7 @@ def post_payroll(payload: dict, *, mode: str) -> dict[str, Any]:
             headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
         )
     except httpx.HTTPError as exc:
-        raise EmisionError(f"No se pudo enviar el 102: {exc}") from exc
+        raise EmisionError(f"No se pudo enviar el documento de nómina: {exc}") from exc
     body = _json(resp)
     if resp.status_code >= 400:
         raise EmisionError(_detail(body), status_code=resp.status_code, body=body)
@@ -178,33 +178,67 @@ def _as_cune(val: Any) -> str | None:
 
 
 def extract_cune(body: dict[str, Any]) -> str | None:
-    return _walk_cune(body)
+    found = _walk_cunes(body)
+    return found[0] if found else None
 
 
-def _walk_cune(obj: Any, depth: int = 0) -> str | None:
+def extract_cunes(body: dict[str, Any]) -> list[str]:
+    return _walk_cunes(body)
+
+
+def _walk_cunes(obj: Any, depth: int = 0, found: list[str] | None = None) -> list[str]:
+    if found is None:
+        found = []
     if depth > 14:
-        return None
+        return found
     if isinstance(obj, dict):
         for key, val in obj.items():
             if str(key).lower() in _SKIP_WALK:
                 continue
             if str(key).lower() in _CUNE_KEYS:
-                found = _as_cune(val)
-                if found:
-                    return found
+                cune = _as_cune(val)
+                if cune and cune not in found:
+                    found.append(cune)
         for key, val in obj.items():
             if str(key).lower() in _SKIP_WALK:
                 continue
             if isinstance(val, (dict, list)):
-                found = _walk_cune(val, depth + 1)
-                if found:
-                    return found
+                _walk_cunes(val, depth + 1, found)
     elif isinstance(obj, list):
         for item in obj:
-            found = _walk_cune(item, depth + 1)
-            if found:
-                return found
-    return None
+            _walk_cunes(item, depth + 1, found)
+    return found
+
+
+def extract_generation(body: dict[str, Any]) -> tuple[str | None, str | None]:
+    """Fecha y hora de generación del documento, si el PT las devuelve."""
+    fecha: str | None = None
+    hora: str | None = None
+    _walk_generation(body, box := {"fecha": None, "hora": None})
+    fecha = box["fecha"]
+    hora = box["hora"]
+    return fecha, hora
+
+
+def _walk_generation(obj: Any, box: dict[str, str | None], depth: int = 0) -> None:
+    if depth > 14 or (box["fecha"] and box["hora"]):
+        return
+    if isinstance(obj, dict):
+        for key, val in obj.items():
+            if str(key).lower() in _SKIP_WALK:
+                continue
+            name = str(key).lower().replace("_", "")
+            if name in {"fechagen", "fechageneracion"} and isinstance(val, str) and re.match(r"^\d{4}-\d{2}-\d{2}", val):
+                box["fecha"] = box["fecha"] or val[:10]
+            if name in {"horagen", "horageneracion"} and isinstance(val, str):
+                match = re.match(r"^(\d{2}:\d{2}:\d{2})", val.strip())
+                if match:
+                    box["hora"] = box["hora"] or match.group(1)
+            if isinstance(val, (dict, list)):
+                _walk_generation(val, box, depth + 1)
+    elif isinstance(obj, list):
+        for item in obj:
+            _walk_generation(item, box, depth + 1)
 
 
 def extract_status_message(body: dict[str, Any]) -> str | None:
@@ -249,25 +283,68 @@ def _walk_status_text(obj: Any, depth: int = 0) -> str | None:
     return None
 
 
+def _walk_flag(obj: Any, names: set[str], depth: int = 0) -> str | None:
+    if depth > 14:
+        return None
+    if isinstance(obj, dict):
+        for key, val in obj.items():
+            if str(key).lower() in _SKIP_WALK:
+                continue
+            if str(key).lower() in names and not isinstance(val, (dict, list)):
+                text = str(val).strip()
+                if text:
+                    return text
+            if isinstance(val, (dict, list)):
+                found = _walk_flag(val, names, depth + 1)
+                if found:
+                    return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _walk_flag(item, names, depth + 1)
+            if found:
+                return found
+    return None
+
+
+def dian_rejected(body: dict[str, Any]) -> bool:
+    """Un código largo no basta: la DIAN lo devuelve también cuando rechaza."""
+    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    if str((data or {}).get("status") or "") == "2":
+        return True
+    valid = _walk_flag(body, {"isvalid"})
+    if valid is not None and valid.lower() in {"false", "0"}:
+        return True
+    code = _walk_flag(body, {"statuscode"})
+    return bool(code) and code not in {"00", "0"}
+
+
 def is_accepted(body: dict[str, Any]) -> bool:
+    if dian_rejected(body):
+        return False
+    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    if str((data or {}).get("status") or "") == "1":
+        return True
+    valid = _walk_flag(body, {"isvalid"})
+    if valid is not None and valid.lower() in {"true", "1"}:
+        return True
+    code = _walk_flag(body, {"statuscode"})
+    if code in {"00", "0"}:
+        return True
     if extract_cune(body):
         return True
-    data = body.get("data") if isinstance(body.get("data"), dict) else body
     if not isinstance(data, dict):
         return False
-    if data.get("isValid") is True:
-        return True
-    code = str(data.get("StatusCode") or data.get("statusCode") or data.get("status") or "")
-    return code in {"00", "0", "ACEPTADO", "aceptada", "Aceptado"}
+    legacy = str(data.get("StatusCode") or data.get("statusCode") or data.get("status") or "")
+    return legacy in {"00", "0", "ACEPTADO", "aceptada", "Aceptado"}
 
 
 def is_rejected(body: dict[str, Any]) -> bool:
-    if extract_cune(body):
+    if dian_rejected(body):
+        return True
+    if extract_cune(body) or is_accepted(body):
         return False
     data = body.get("data") if isinstance(body.get("data"), dict) else body
     if not isinstance(data, dict):
         return False
-    if data.get("isValid") is False:
-        return True
-    code = str(data.get("StatusCode") or data.get("statusCode") or "")
-    return code not in {"", "00", "0"} and "proces" not in str(data.get("message") or "").lower()
+    message = str(data.get("message") or body.get("message") or "")
+    return "proces" not in message.lower() and bool(message)

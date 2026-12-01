@@ -19,6 +19,7 @@ from app.models.payroll import PayrollEmployee, PayrollProvision, PayrollRun, Pa
 from app.models.tenant import Tenant
 from app.models.usuario import Usuario
 from app.schemas.payroll import (
+    PayrollAdjustIn,
     PayrollCedulaLookupOut,
     PayrollEmployeeIn,
     PayrollEmployeeOut,
@@ -31,7 +32,8 @@ from app.schemas.payroll import (
 from app.integrations.emision_payroll import (
     EmisionError,
     emision_ready,
-    extract_cune,
+    extract_cunes,
+    extract_generation,
     extract_id,
     extract_status_message,
     get_payroll,
@@ -39,7 +41,13 @@ from app.integrations.emision_payroll import (
     is_rejected,
     post_payroll,
 )
-from app.services.payroll_emision import build_102
+from app.services.payroll_adjust import (
+    capture_authorized,
+    predecessor_block,
+    restore_authorized,
+    snapshot_dict,
+)
+from app.services.payroll_emision import build_102, build_103, employer_nit_for
 from app.services.payroll_math import accrued_benefits, employee_in_period, figures_for, hours_in_month, liquidate, sunday_factor
 from app.services.payroll_pay import extras_by_employee, benefits_for_year, pay_run, prima_period_key
 from app.services.payroll_names import pretty_person_name, split_full_name
@@ -218,6 +226,7 @@ def _slip_out(
         vacaciones_pagadas_dias=slip.vacaciones_days,
         status=slip.status,
         pending_adjust=bool(slip.pending_adjust),
+        adjust_kind=slip.adjust_kind,
         cune=slip.cune,
         dian_note=slip.dian_note,
         emision_id=slip.emision_id,
@@ -555,8 +564,6 @@ def patch_slip(
     run = db.query(PayrollRun).filter(PayrollRun.id == run_id, PayrollRun.tenant_id == tenant.id).first()
     if run is None:
         raise HTTPException(status_code=404, detail="Mes no encontrado.")
-    if _run_has_payments(db, run):
-        raise HTTPException(status_code=409, detail="Ese mes ya se pagó.")
     slip = (
         db.query(PayrollSlip)
         .filter(PayrollSlip.id == slip_id, PayrollSlip.run_id == run.id, PayrollSlip.tenant_id == tenant.id)
@@ -564,11 +571,17 @@ def patch_slip(
     )
     if slip is None:
         raise HTTPException(status_code=404, detail="Desprendible no encontrado.")
+    if _run_has_payments(db, run) and slip.status != "aceptada":
+        raise HTTPException(status_code=409, detail="Ese mes ya se pagó.")
     if run.status != "abierta" and slip.status not in {"aceptada"}:
         raise HTTPException(status_code=409, detail="Ese mes ya está cerrado. Ábrelo para corregir.")
     emp = db.query(PayrollEmployee).filter(PayrollEmployee.id == slip.employee_id).first()
     if emp is None:
         raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
+    if slip.status == "enviada":
+        raise HTTPException(status_code=409, detail="Ese documento está en la DIAN. Espere el resultado antes de corregirlo.")
+    if slip.status == "aceptada" and not snapshot_dict(slip):
+        capture_authorized(slip)
     data = payload.model_dump(exclude_unset=True)
     if "days_worked" in data and data["days_worked"] is not None:
         slip.days_worked = int(data["days_worked"])
@@ -689,22 +702,86 @@ def pay_payroll_run(
         raise
 
 
+def _document_cune(slip: PayrollSlip, body: dict) -> str | None:
+    found = extract_cunes(body)
+    if not found:
+        return None
+    if not slip.adjust_kind:
+        return found[0]
+    previous = set()
+    snap = snapshot_dict(slip) or {}
+    for raw in (slip.prior_cune, snap.get("cune")):
+        if raw:
+            previous.add(str(raw).lower())
+    fresh = [item for item in found if item not in previous]
+    return fresh[0] if fresh else None
+
+
+def _note_rejected(body: dict) -> bool:
+    data = body.get("data") if isinstance(body.get("data"), dict) else body
+    if not isinstance(data, dict):
+        return False
+    if data.get("isValid") is False:
+        return True
+    code = str(data.get("StatusCode") or data.get("statusCode") or "")
+    if code in {"", "00", "0"}:
+        return False
+    message = str(data.get("message") or body.get("message") or "")
+    return "proces" not in message.lower()
+
+
 def _apply_emision_lookup(slip: PayrollSlip, body: dict, mode: str) -> None:
-    cune = extract_cune(body)
     note = extract_status_message(body)
     if note:
         slip.dian_note = note
-    if cune:
-        slip.cune = cune
-        slip.status = "aceptada"
-        slip.issued_ambiente = 2 if mode == "test" else 1
-        return
-    if is_accepted(body):
-        slip.status = "aceptada"
-        slip.issued_ambiente = 2 if mode == "test" else 1
+    fecha, hora = extract_generation(body)
+    if hora and not slip.issued_time:
+        slip.issued_time = hora
+    if fecha and not slip.issued_on:
+        slip.issued_on = date.fromisoformat(fecha)
+    cune = _document_cune(slip, body)
+    if slip.adjust_kind:
+        if is_rejected(body) or not is_accepted(body):
+            if is_rejected(body):
+                if restore_authorized(slip):
+                    detail = note or "La DIAN rechazó la nota de ajuste."
+                    if "vigente" not in detail.lower():
+                        detail = f"{detail} Sigue vigente el documento anterior."
+                    slip.dian_note = detail[:400]
+                else:
+                    slip.status = "devuelta"
+                    slip.adjust_kind = None
+            return
+        if cune:
+            slip.cune = cune
+            slip.issued_ambiente = 2 if mode == "test" else 1
+            if slip.adjust_kind == "eliminar":
+                slip.status = "anulada"
+                slip.pending_adjust = False
+                slip.adjust_kind = None
+                slip.issued_xml = "103"
+                slip.dian_snapshot = None
+                return
+            slip.issued_xml = "103"
+            slip.adjust_kind = None
+            slip.status = "aceptada"
+            slip.pending_adjust = False
+            capture_authorized(slip)
         return
     if is_rejected(body):
         slip.status = "devuelta"
+        return
+    if cune or is_accepted(body):
+        if cune:
+            slip.cune = cune
+        slip.status = "aceptada"
+        slip.pending_adjust = False
+        slip.issued_ambiente = 2 if mode == "test" else 1
+        if not slip.issued_xml:
+            slip.issued_xml = "102"
+        if slip.cune:
+            capture_authorized(slip)
+        return
 
 
 def _refresh_pending_cune(db: Session, tenant: Tenant, slips: list[PayrollSlip]) -> None:
@@ -727,6 +804,17 @@ def _refresh_pending_cune(db: Session, tenant: Tenant, slips: list[PayrollSlip])
         db.commit()
 
 
+def _emision_failure(exc: EmisionError, *, consulting: bool) -> HTTPException:
+    status = 400 if exc.status_code and 400 <= int(exc.status_code) < 500 else 502
+    detail = str(exc).strip()
+    if status == 502 and detail.lower() in {"server error", "e-misión no respondió.", ""}:
+        if consulting:
+            detail = "e-Misión no pudo consultar el documento. Sigue enviado. Intente de nuevo en un momento."
+        else:
+            detail = "e-Misión no pudo recibir el documento. No se marcó como enviado. Intente de nuevo en un momento."
+    return HTTPException(status_code=status, detail=detail)
+
+
 def _send_one_slip(db: Session, tenant: Tenant, run: PayrollRun, slip: PayrollSlip, emp: PayrollEmployee) -> None:
     mode = _mode(tenant)
     if mode not in {"test", "production"}:
@@ -746,7 +834,7 @@ def _send_one_slip(db: Session, tenant: Tenant, run: PayrollRun, slip: PayrollSl
             body = get_payroll(slip.emision_id, mode=mode)
             _apply_emision_lookup(slip, body, mode)
         except EmisionError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            raise _emision_failure(exc, consulting=True) from exc
         if mode == "production" and prev != "devuelta" and slip.status == "devuelta":
             release_production_doc(tenant)
         return
@@ -776,14 +864,20 @@ def _send_one_slip(db: Session, tenant: Tenant, run: PayrollRun, slip: PayrollSl
     except EmisionError as exc:
         if reserved:
             release_production_doc(tenant)
-        status = 400 if exc.status_code and 400 <= int(exc.status_code) < 500 else 502
-        raise HTTPException(status_code=status, detail=str(exc)) from exc
+        raise _emision_failure(exc, consulting=False) from exc
     emision_id = extract_id(body)
     prefix = (payload.get("payroll") or {}).get("numero_secuencia_xml") or {}
+    info = (payload.get("payroll") or {}).get("informacion_general") or {}
     slip.emision_id = emision_id
     slip.sequence_code = f"{prefix.get('prefijo') or ''}{prefix.get('consecutivo') or ''}"
     slip.status = "enviada"
+    slip.cune = None
+    slip.dian_note = None
+    slip.adjust_kind = None
+    slip.pending_adjust = False
     slip.issued_on = date.today()
+    slip.issued_time = str(info.get("hora_gen") or "")[:8] or None
+    slip.issued_xml = "102"
     slip.issued_ambiente = 2 if mode == "test" else 1
     tenant.payroll_documents = consecutive
     if emision_id:
@@ -794,6 +888,136 @@ def _send_one_slip(db: Session, tenant: Tenant, run: PayrollRun, slip: PayrollSl
             pass
     if reserved and slip.status == "devuelta":
         release_production_doc(tenant)
+
+
+def _send_adjustment(
+    db: Session,
+    tenant: Tenant,
+    run: PayrollRun,
+    slip: PayrollSlip,
+    emp: PayrollEmployee,
+    kind: str,
+) -> None:
+    mode = _mode(tenant)
+    if mode not in {"test", "production"}:
+        raise HTTPException(status_code=409, detail="La nómina electrónica de este CDA aún no está activada.")
+    if run.status != "cerrada":
+        raise HTTPException(status_code=409, detail="Cierre el mes antes de enviar la nota de ajuste.")
+    if slip.status != "aceptada" or not slip.cune:
+        raise HTTPException(status_code=409, detail="Solo se ajusta un documento que la DIAN ya autorizó.")
+    if kind == "reemplazar" and not slip.pending_adjust:
+        raise HTTPException(status_code=409, detail="Guarde la corrección antes de enviar la nota de ajuste.")
+    if not emision_ready():
+        raise HTTPException(status_code=503, detail="Faltan las credenciales de e-Misión en el servidor.")
+    if slip.emision_id and not slip.issued_time:
+        try:
+            looked = get_payroll(slip.emision_id, mode=mode)
+            fecha, hora = extract_generation(looked)
+            if hora:
+                slip.issued_time = hora
+            if fecha and not slip.issued_on:
+                slip.issued_on = date.fromisoformat(fecha)
+        except EmisionError:
+            pass
+    if kind == "eliminar" and not snapshot_dict(slip):
+        capture_authorized(slip)
+    if not snapshot_dict(slip):
+        raise HTTPException(status_code=409, detail="No quedó copia del documento autorizado. No se puede armar la nota.")
+    prefix = (settings.EMISION_PREFIX or "NDX").strip() or "NDX"
+    pin = (settings.EMISION_SOFTWARE_PIN or "").strip()
+    predecessor = predecessor_block(
+        slip,
+        emp,
+        employer_nit=employer_nit_for(tenant, mode),
+        software_pin=pin,
+        prefix=prefix,
+    )
+    reserved = False
+    if mode == "production":
+        try:
+            reserve_production_doc(tenant)
+            reserved = True
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    consecutive = int(tenant.payroll_documents or 0) + 1
+    try:
+        payload = build_103(
+            tenant=tenant,
+            emp=emp,
+            slip=slip,
+            year=run.year,
+            month=run.month,
+            consecutive=consecutive,
+            mode=mode,
+            kind=kind,
+            predecessor=predecessor,
+        )
+        body = post_payroll(payload, mode=mode)
+    except ValueError as exc:
+        if reserved:
+            release_production_doc(tenant)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EmisionError as exc:
+        if reserved:
+            release_production_doc(tenant)
+        status = 400 if exc.status_code and 400 <= int(exc.status_code) < 500 else 502
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    ajuste = (payload.get("payroll") or {}).get("ajuste") or {}
+    seq = ajuste.get("numero_secuencia_xml") or {}
+    info = ajuste.get("informacion_general") or {}
+    slip.prior_cune = slip.cune
+    slip.prior_sequence = slip.sequence_code
+    slip.prior_emision = slip.emision_id
+    slip.prior_issued_on = slip.issued_on
+    slip.prior_issued_time = slip.issued_time
+    slip.prior_ambiente = slip.issued_ambiente
+    slip.adjust_kind = kind
+    slip.pending_adjust = True
+    slip.cune = None
+    slip.emision_id = extract_id(body)
+    slip.sequence_code = f"{seq.get('prefijo') or ''}{seq.get('consecutivo') or ''}"
+    slip.status = "enviada"
+    slip.issued_on = date.today()
+    slip.issued_time = str(info.get("hora_gen") or "")[:8] or None
+    slip.issued_ambiente = 2 if mode == "test" else 1
+    tenant.payroll_documents = consecutive
+    if slip.emision_id:
+        try:
+            looked = get_payroll(slip.emision_id, mode=mode)
+            _apply_emision_lookup(slip, looked, mode)
+        except EmisionError:
+            pass
+    restored = slip.status == "aceptada" and slip.cune and slip.prior_cune and slip.cune == slip.prior_cune
+    if reserved and (slip.status == "devuelta" or restored):
+        release_production_doc(tenant)
+
+
+@router.post("/runs/{run_id}/slips/{slip_id}/adjust", response_model=PayrollRunOut)
+def adjust_slip_103(
+    run_id: UUID,
+    slip_id: UUID,
+    payload: PayrollAdjustIn,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_admin),
+):
+    tenant = _tenant(db, user)
+    run = db.query(PayrollRun).filter(PayrollRun.id == run_id, PayrollRun.tenant_id == tenant.id).first()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Mes no encontrado.")
+    slip = (
+        db.query(PayrollSlip)
+        .filter(PayrollSlip.id == slip_id, PayrollSlip.run_id == run.id, PayrollSlip.tenant_id == tenant.id)
+        .first()
+    )
+    if slip is None:
+        raise HTTPException(status_code=404, detail="Desprendible no encontrado.")
+    emp = db.query(PayrollEmployee).filter(PayrollEmployee.id == slip.employee_id).first()
+    if emp is None:
+        raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
+    _send_adjustment(db, tenant, run, slip, emp, payload.kind)
+    db.commit()
+    db.refresh(run)
+    return _run_out(db, run, tenant)
 
 
 @router.patch("/mode", response_model=PayrollRunOut)
@@ -854,7 +1078,7 @@ def send_run_102(run_id: UUID, db: Session = Depends(get_db), user: Usuario = De
     sent = 0
     last_error: HTTPException | None = None
     for slip in slips:
-        if slip.status == "aceptada":
+        if slip.status in {"aceptada", "anulada"}:
             continue
         emp = employees.get(slip.employee_id)
         if emp is None:

@@ -1,4 +1,4 @@
-from app.integrations.emision_payroll import extract_cune, extract_status_message, is_accepted
+from app.integrations.emision_payroll import extract_cune, extract_status_message, is_accepted, is_rejected
 from app.utils.payroll_qr import cune_catalog_url
 
 CUNE = "0e5acc8dd5a52f554e36c4be62208f1136654c9726371e2e5b906e821455dda419b8c8f211b94c3ed7cec3576afe5985"
@@ -31,6 +31,31 @@ def test_extract_cune_nested_dian_response():
     assert extract_cune(body) == CUNE
     assert is_accepted(body) is True
     assert "autorizada" in (extract_status_message(body) or "").lower()
+
+
+def test_cune_con_rechazo_no_cuenta_como_autorizado():
+    body = {
+        "data": {"id": "TEST1340882", "signed_xml_key": CUNE, "status": 2, "xml_type": 103},
+        "dianResponse": {
+            "responseDian": {
+                "Envelope": {
+                    "Body": {
+                        "GetStatusResponse": {
+                            "GetStatusResult": {
+                                "IsValid": "false",
+                                "StatusCode": "99",
+                                "StatusMessage": "Documento con errores en campos mandatorios.",
+                                "XmlDocumentKey": CUNE,
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    }
+    assert extract_cune(body) == CUNE
+    assert is_accepted(body) is False
+    assert is_rejected(body) is True
 
 
 def test_extract_cune_ignores_nil_key():

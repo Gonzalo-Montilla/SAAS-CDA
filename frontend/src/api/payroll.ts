@@ -88,6 +88,7 @@ export type PayrollSlip = {
   vacaciones_pagadas_dias?: number | null;
   status: string;
   pending_adjust: boolean;
+  adjust_kind?: string | null;
   cune?: string | null;
   dian_note?: string | null;
   emision_id?: string | null;
@@ -228,6 +229,10 @@ export const payrollApi = {
   },
   sendSlip: async (runId: string, slipId: string) => {
     const { data } = await apiClient.post<PayrollRun>(`/payroll/runs/${runId}/slips/${slipId}/send`);
+    return data;
+  },
+  adjustSlip: async (runId: string, slipId: string, kind: 'reemplazar' | 'eliminar') => {
+    const { data } = await apiClient.post<PayrollRun>(`/payroll/runs/${runId}/slips/${slipId}/adjust`, { kind });
     return data;
   },
   sendRun: async (runId: string) => {

@@ -3264,6 +3264,8 @@ def ensure_payroll_schema(db):
         return
     db.execute(text("ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS second_paid_at TIMESTAMP"))
     db.execute(text("ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS second_paid_from VARCHAR(120)"))
+    db.execute(text("ALTER TABLE payroll_slips ADD COLUMN IF NOT EXISTS issued_xml VARCHAR(3)"))
+    db.execute(text("ALTER TABLE payroll_slips ADD COLUMN IF NOT EXISTS dian_snapshot TEXT"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS payroll_quota INTEGER NOT NULL DEFAULT 0"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS payroll_used INTEGER NOT NULL DEFAULT 0"))
 

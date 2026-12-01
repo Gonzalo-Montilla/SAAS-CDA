@@ -147,6 +147,8 @@ class PayrollSlip(Base):
     issued_on = Column(Date, nullable=True)
     issued_time = Column(String(20), nullable=True)
     issued_ambiente = Column(Integer, nullable=True)
+    issued_xml = Column(String(3), nullable=True)
+    dian_snapshot = Column(Text, nullable=True)
     accepted_accrued = Column(Integer, nullable=True)
     accepted_deducted = Column(Integer, nullable=True)
     accepted_net = Column(Integer, nullable=True)

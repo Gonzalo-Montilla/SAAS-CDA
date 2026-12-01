@@ -135,6 +135,7 @@ class PayrollSlipOut(BaseModel):
     vacaciones_pagadas_dias: int | None = None
     status: str
     pending_adjust: bool
+    adjust_kind: str | None = None
     cune: str | None = None
     dian_note: str | None = None
     emision_id: str | None = None
@@ -202,6 +203,10 @@ class PayrollRunOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class PayrollAdjustIn(BaseModel):
+    kind: str = Field(pattern="^(reemplazar|eliminar)$")
 
 
 class PayrollModeIn(BaseModel):

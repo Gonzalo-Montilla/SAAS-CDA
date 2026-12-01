@@ -84,6 +84,86 @@ def build_102(
     consecutive: int,
     mode: str,
 ) -> dict:
+    return {"type": "102", "payroll": _payroll_body(
+        tenant=tenant,
+        emp=emp,
+        slip=slip,
+        year=year,
+        month=month,
+        consecutive=consecutive,
+        mode=mode,
+        xml_type="102",
+    )}
+
+
+_DELETE_OMIT = (
+    "periodo",
+    "trabajador",
+    "pago",
+    "fechas_pago",
+    "devengados",
+    "deducciones",
+    "devengados_total",
+    "deducciones_total",
+    "comprobante_total",
+)
+
+
+def build_103(
+    *,
+    tenant: Tenant,
+    emp: PayrollEmployee,
+    slip: PayrollSlip,
+    year: int,
+    month: int,
+    consecutive: int,
+    mode: str,
+    kind: str,
+    predecessor: dict,
+) -> dict:
+    """Nota de ajuste. kind: reemplazar (1) o eliminar (2). El documento nuevo es tipo 103."""
+    kind_n = (kind or "").strip().lower()
+    if kind_n not in {"reemplazar", "eliminar"}:
+        raise ValueError("La nota de ajuste reemplaza o elimina el documento autorizado.")
+    if not predecessor.get("cune"):
+        raise ValueError("La nota de ajuste necesita el código DIAN del documento que corrige.")
+    body = _payroll_body(
+        tenant=tenant,
+        emp=emp,
+        slip=slip,
+        year=year,
+        month=month,
+        consecutive=consecutive,
+        mode=mode,
+        xml_type="103",
+    )
+    if kind_n == "eliminar":
+        for key in _DELETE_OMIT:
+            body.pop(key, None)
+    secuencia = body.get("numero_secuencia_xml")
+    if isinstance(secuencia, dict):
+        secuencia.pop("codigo_trabajador", None)
+    body["predecesor"] = predecessor
+    return {
+        "type": "103",
+        "payroll": {
+            "tipo_nota": 1 if kind_n == "reemplazar" else 2,
+            "ajuste": body,
+        },
+    }
+
+
+def _payroll_body(
+    *,
+    tenant: Tenant,
+    emp: PayrollEmployee,
+    slip: PayrollSlip,
+    year: int,
+    month: int,
+    consecutive: int,
+    mode: str,
+    xml_type: str,
+) -> dict:
     mode_n = (mode or "manual").strip().lower()
     if mode_n not in {"test", "production"}:
         raise ValueError("El mes se manda a la DIAN en modo de pruebas o producción, no en modo manual.")
@@ -184,9 +264,7 @@ def build_102(
         deducciones["otras_deducciones"] = money2(slip.loan)
 
     hora = now.strftime("%H:%M:%S")
-    payload = {
-        "type": "102",
-        "payroll": {
+    payroll = {
             "periodo": {
                 "fecha_ingreso": emp.entry_date.isoformat(),
                 "fecha_liquidacion_inicio": start.isoformat(),
@@ -213,7 +291,7 @@ def build_102(
             },
             "informacion_general": {
                 "ambiente": ambiente,
-                "tipo_xml": "102",
+                "tipo_xml": xml_type,
                 "fecha_gen": now.date().isoformat(),
                 "hora_gen": hora,
                 "periodo_nomina": 5,
@@ -252,14 +330,20 @@ def build_102(
             "devengados_total": money2(slip.devengado),
             "deducciones_total": money2(slip.deducido),
             "comprobante_total": money2(slip.neto),
-        },
     }
-    trab = payload["payroll"]["trabajador"]
-    if not trab["segundo_apellido"]:
-        trab.pop("segundo_apellido")
-    if not trab["otros_nombres"]:
-        trab.pop("otros_nombres")
-    return payload
+    trab = payroll.get("trabajador")
+    if isinstance(trab, dict):
+        if not trab.get("segundo_apellido"):
+            trab.pop("segundo_apellido", None)
+        if not trab.get("otros_nombres"):
+            trab.pop("otros_nombres", None)
+    return payroll
+
+
+def employer_nit_for(tenant: Tenant, mode: str) -> str:
+    if (mode or "").strip().lower() == "test":
+        return nit_digits(settings.EMISION_TEST_EMPLOYER_NIT) or "901285179"
+    return nit_digits(tenant.nit_cda)
 
 
 def _looks_divipola(code: str) -> bool:
