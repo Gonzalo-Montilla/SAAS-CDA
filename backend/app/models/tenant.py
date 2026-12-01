@@ -42,6 +42,8 @@ class Tenant(Base):
     nomina_enabled = Column(Boolean, nullable=False, default=False)
     payroll_mode = Column(String(20), nullable=False, default="manual")
     payroll_documents = Column(Integer, nullable=False, default=0)
+    payroll_quota = Column(Integer, nullable=False, default=0)
+    payroll_used = Column(Integer, nullable=False, default=0)
     sarlaft_enabled = Column(Boolean, nullable=False, default=False)
     exogena_enabled = Column(Boolean, nullable=False, default=False)
     motocarro_enabled = Column(Boolean, nullable=False, default=False)

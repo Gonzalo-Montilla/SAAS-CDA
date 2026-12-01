@@ -59,6 +59,9 @@ import type {
 } from '../types';
 import logoCdaSoft from '../assets/LOGO_CDA_SOFT-SIN FONDO.png';
 import SaasTenantFactusPanel from '../components/SaasTenantFactusPanel';
+import SaasTenantNominaPanel from '../components/SaasTenantNominaPanel';
+import SaasNominaMetricasPanel from '../components/SaasNominaMetricasPanel';
+import { saasPayrollApi } from '../api/saasPayroll';
 
 function escapeCsvField(value: string): string {
   const s = value.replace(/\r?\n/g, ' ').replace(/"/g, '""');
@@ -79,13 +82,14 @@ type BackofficeModule =
   | 'runt_metricas'
   | 'grok_metricas'
   | 'opensanctions_metricas'
+  | 'nomina_metricas'
   | 'facturacion'
   | 'soporte'
   | 'usuarios'
   | 'auditoria'
   | 'seguridad';
 const TABLE_DENSITY_STORAGE_KEY = 'saas_backoffice_table_density';
-type TenantProfileSection = 'brandAccess' | 'documentos' | 'sedes' | 'factus' | 'billing' | 'payments' | 'users';
+type TenantProfileSection = 'brandAccess' | 'documentos' | 'sedes' | 'factus' | 'nomina' | 'billing' | 'payments' | 'users';
 type CheckoutSessionsViewTab = 'all' | 'pending' | 'paid' | 'fe_issue';
 const OPENSANCTIONS_CUSTOM_WINDOW = -1;
 const RUNT_CUSTOM_WINDOW = -1;
@@ -97,6 +101,7 @@ const DEFAULT_TENANT_PROFILE_SECTIONS_OPEN: Record<TenantProfileSection, boolean
   documentos: false,
   sedes: false,
   factus: false,
+  nomina: false,
   billing: false,
   payments: false,
   users: false,
@@ -461,6 +466,7 @@ export default function SaaSBackoffice() {
       documentos: true,
       sedes: true,
       factus: true,
+      nomina: true,
       billing: true,
       payments: true,
       users: true,
@@ -473,6 +479,7 @@ export default function SaaSBackoffice() {
       documentos: false,
       sedes: false,
       factus: false,
+      nomina: false,
       billing: false,
       payments: false,
       users: false,
@@ -951,6 +958,11 @@ export default function SaaSBackoffice() {
     },
     enabled: activeModule === 'opensanctions_metricas' && !opensanctionsCustomRangeInvalid,
     refetchInterval: activeModule === 'opensanctions_metricas' ? 30000 : false,
+  });
+
+  const nominaPoolQuery = useQuery({
+    queryKey: ['saas-payroll-pool'],
+    queryFn: () => saasPayrollApi.getPool(),
   });
 
   const checkoutSessionsQuery = useQuery({
@@ -2487,6 +2499,22 @@ export default function SaaSBackoffice() {
       );
     }
 
+    if (activeModule === 'nomina_metricas') {
+      return (
+        <div className="space-y-6">
+          <div className="section-card p-6">
+            <BackofficeSectionHeading
+              className="mb-4"
+              icon={FileText}
+              title="Métricas nómina electrónica"
+              description="Plan comprado a e-Misión (5.000 documentos). De esa bolsa se reparte cupo a cada CDA. Las pruebas no restan."
+            />
+            <SaasNominaMetricasPanel />
+          </div>
+        </div>
+      );
+    }
+
     if (activeModule === 'tenants') {
       return (
         <div className="space-y-6">
@@ -3954,6 +3982,14 @@ export default function SaaSBackoffice() {
       count: opensanctionsUsageQuery.data?.total_calls,
     },
     {
+      id: 'nomina_metricas',
+      title: 'Métricas nómina',
+      subtitle: 'Plan e-Misión y cupo por CDA',
+      icon: FileText,
+      color: 'text-slate-600',
+      count: nominaPoolQuery.data?.remaining_in_pool,
+    },
+    {
       id: 'facturacion',
       title: 'Facturación',
       subtitle: 'Cobros, checkout y FE de licencia',
@@ -5041,6 +5077,37 @@ export default function SaaSBackoffice() {
                         />
                         <div className="p-4 border-t border-slate-100">
                           <SaasTenantFactusPanel tenantId={tenantProfileQuery.data.id} />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => toggleTenantProfileSection('nomina')}
+                    className="flex w-full items-center justify-between px-4 py-3 text-left"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">Nómina electrónica (e-Misión)</p>
+                      <p className="text-xs text-slate-500">Ambiente DIAN y documentos asignados a este CDA</p>
+                    </div>
+                    <span className="text-xs font-semibold text-slate-600">
+                      {tenantProfileSectionsOpen.nomina ? 'Ocultar' : 'Mostrar'}
+                    </span>
+                  </button>
+                  {tenantProfileSectionsOpen.nomina && (
+                    <div className="border-t border-slate-200 p-4">
+                      <div className="rounded-xl border border-slate-200/90 bg-white shadow-sm overflow-hidden ring-1 ring-slate-900/5">
+                        <BackofficeSectionHeading
+                          embedded
+                          icon={FileText}
+                          title="Nómina electrónica (e-Misión)"
+                          description="Un 102 por trabajador por mes. Las quincenas no se envían. El plan de 5.000 vive en Métricas nómina."
+                        />
+                        <div className="p-4 border-t border-slate-100">
+                          <SaasTenantNominaPanel tenantId={tenantProfileQuery.data.id} />
                         </div>
                       </div>
                     </div>

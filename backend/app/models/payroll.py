@@ -80,6 +80,8 @@ class PayrollRun(Base):
     paid_from = Column(String(120), nullable=True)
     first_paid_at = Column(DateTime, nullable=True)
     first_paid_from = Column(String(120), nullable=True)
+    second_paid_at = Column(DateTime, nullable=True)
+    second_paid_from = Column(String(120), nullable=True)
     pila_paid_at = Column(DateTime, nullable=True)
     pila_paid_from = Column(String(120), nullable=True)
     pila_amount = Column(Integer, nullable=False, default=0)
@@ -166,6 +168,25 @@ class PayrollSlip(Base):
 
     run = relationship("PayrollRun", back_populates="slips")
     employee = relationship("PayrollEmployee", back_populates="slips")
+
+
+class PayrollProvision(Base):
+    __tablename__ = "payroll_provisions"
+    __table_args__ = (UniqueConstraint("tenant_id", "kind", "period_key", name="ux_payroll_provision"),)
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False, index=True)
+    kind = Column(String(20), nullable=False)
+    period_key = Column(String(80), nullable=False)
+    amount = Column(Integer, nullable=False, default=0)
+    paid_at = Column(DateTime, nullable=True)
+    paid_from = Column(String(120), nullable=True)
+    tesoreria_id = Column(UUID(as_uuid=True), ForeignKey("movimientos_tesoreria.id"), nullable=True)
+    run_id = Column(UUID(as_uuid=True), ForeignKey("payroll_runs.id", ondelete="SET NULL"), nullable=True, index=True)
+    employee_id = Column(
+        UUID(as_uuid=True), ForeignKey("payroll_employees.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
 
 
 class PayrollPool(Base):

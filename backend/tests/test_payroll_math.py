@@ -1,10 +1,13 @@
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from app.services.payroll_math import (
     SMMLV,
     accrued_benefits,
     auto_days_worked,
+    figures_for,
     hours_in_month,
     liquidate,
     peso,
@@ -207,6 +210,99 @@ def test_prestaciones_causadas_mes_de_ingreso_con_extras():
     assert result.intereses == 2_025
     assert result.vacaciones == 83_333
     assert result.vacaciones_days == Decimal("1.3")
+
+
+def test_cifras_siguen_el_anio_liquidado_no_el_de_hoy():
+    fig_2025 = figures_for(2025)
+    fig_2026 = figures_for(2026)
+    assert fig_2025.smmlv == 1_423_500
+    assert fig_2025.auxilio == 200_000
+    assert fig_2026.smmlv == SMMLV
+    assert fig_2026.auxilio == 249_095
+    result_2025 = liquidate(
+        salary=fig_2025.smmlv,
+        integral=False,
+        pay_period="mes",
+        year=2025,
+        month=11,
+        entry=date(2025, 1, 1),
+        exit=None,
+        days_touched=False,
+        days_worked=30,
+        extra_diurna=0,
+        extra_nocturna=0,
+        extra_domingo=0,
+        incapacity_days=0,
+        loan=0,
+        libranza=0,
+    )
+    assert result_2025.auxilio == 200_000
+    assert result_2025.ibc == fig_2025.smmlv
+    with pytest.raises(ValueError, match="Faltan el salario mínimo"):
+        figures_for(2027)
+
+
+def test_fsp_se_calcula_sobre_el_ibc():
+    base = liquidate(
+        salary=6_000_000,
+        integral=False,
+        pay_period="mes",
+        year=2026,
+        month=11,
+        entry=date(2026, 1, 1),
+        exit=None,
+        days_touched=True,
+        days_worked=30,
+        extra_diurna=0,
+        extra_nocturna=0,
+        extra_domingo=0,
+        incapacity_days=0,
+        loan=0,
+        libranza=0,
+    )
+    assert base.ibc == 6_000_000
+    assert base.solidaridad == 0
+    with_extras = liquidate(
+        salary=6_000_000,
+        integral=False,
+        pay_period="mes",
+        year=2026,
+        month=11,
+        entry=date(2026, 1, 1),
+        exit=None,
+        days_touched=True,
+        days_worked=30,
+        extra_diurna=96,
+        extra_nocturna=0,
+        extra_domingo=0,
+        incapacity_days=0,
+        loan=0,
+        libranza=0,
+    )
+    assert with_extras.ibc > 4 * SMMLV
+    assert with_extras.solidaridad == peso(Decimal(with_extras.ibc) * Decimal("0.01"))
+
+
+def test_ibc_no_pasa_de_25_minimos():
+    result = liquidate(
+        salary=50_000_000,
+        integral=False,
+        pay_period="mes",
+        year=2026,
+        month=11,
+        entry=date(2026, 1, 1),
+        exit=None,
+        days_touched=True,
+        days_worked=30,
+        extra_diurna=0,
+        extra_nocturna=0,
+        extra_domingo=0,
+        incapacity_days=0,
+        loan=0,
+        libranza=0,
+    )
+    assert result.ibc == 25 * SMMLV
+    assert result.salud == peso(Decimal(result.ibc) * Decimal("0.04"))
 
 
 def test_salario_integral_no_causa_prima_ni_cesantias():

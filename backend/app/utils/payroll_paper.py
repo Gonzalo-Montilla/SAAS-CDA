@@ -10,6 +10,17 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from app.utils.payroll_qr import cune_catalog_url, cune_qr_drawing
+
+NAVY = colors.HexColor("#0a1d3d")
+BRAND = colors.HexColor("#1f4ed8")
+SLATE = colors.HexColor("#0f172a")
+MUTED = colors.HexColor("#475569")
+LINE = colors.HexColor("#d9e2ef")
+SOFT = colors.HexColor("#f8fafc")
+BRAND_SOFT = colors.HexColor("#eef4ff")
+WHITE = colors.white
+
 
 def _money(value: int) -> str:
     return f"${int(value):,}".replace(",", ".")
@@ -31,6 +42,7 @@ def build_payroll_slip_pdf(
     pay_period: str,
     status: str,
     cune: str | None,
+    issued_ambiente: int | None = None,
     sueldo: int,
     auxilio: int,
     extras: int,
@@ -51,32 +63,117 @@ def build_payroll_slip_pdf(
     doc = SimpleDocTemplate(
         buffer,
         pagesize=letter,
-        leftMargin=18 * mm,
-        rightMargin=18 * mm,
-        topMargin=14 * mm,
+        leftMargin=16 * mm,
+        rightMargin=16 * mm,
+        topMargin=12 * mm,
         bottomMargin=14 * mm,
         title=f"Desprendible {year}-{month:02d} {employee_name}",
     )
     styles = getSampleStyleSheet()
-    title = ParagraphStyle("t", parent=styles["Heading1"], fontSize=14, alignment=TA_CENTER, spaceAfter=4)
-    sub = ParagraphStyle("s", parent=styles["Normal"], fontSize=9, alignment=TA_CENTER, textColor=colors.HexColor("#475569"))
-    left = ParagraphStyle("l", parent=styles["Normal"], fontSize=9, alignment=TA_LEFT, leading=12)
-    right = ParagraphStyle("r", parent=styles["Normal"], fontSize=9, alignment=TA_RIGHT)
+    band_title = ParagraphStyle(
+        "band_title",
+        parent=styles["Heading1"],
+        fontSize=15,
+        leading=18,
+        textColor=WHITE,
+        alignment=TA_LEFT,
+        spaceAfter=2,
+    )
+    band_sub = ParagraphStyle(
+        "band_sub",
+        parent=styles["Normal"],
+        fontSize=9,
+        leading=12,
+        textColor=colors.HexColor("#c5cae9"),
+        alignment=TA_LEFT,
+    )
+    label = ParagraphStyle(
+        "label",
+        parent=styles["Normal"],
+        fontSize=8,
+        leading=10,
+        textColor=MUTED,
+        alignment=TA_LEFT,
+        spaceAfter=1,
+    )
+    value = ParagraphStyle(
+        "value",
+        parent=styles["Normal"],
+        fontSize=10,
+        leading=13,
+        textColor=SLATE,
+        alignment=TA_LEFT,
+    )
+    left = ParagraphStyle("l", parent=styles["Normal"], fontSize=9, alignment=TA_LEFT, leading=12, textColor=SLATE)
+    right = ParagraphStyle("r", parent=styles["Normal"], fontSize=9, alignment=TA_RIGHT, leading=12, textColor=SLATE)
+    head = ParagraphStyle("h", parent=styles["Normal"], fontSize=8, alignment=TA_LEFT, textColor=WHITE)
+    head_r = ParagraphStyle("hr", parent=styles["Normal"], fontSize=8, alignment=TA_RIGHT, textColor=WHITE)
+    foot = ParagraphStyle(
+        "f",
+        parent=styles["Normal"],
+        fontSize=8,
+        alignment=TA_CENTER,
+        textColor=MUTED,
+    )
+    cune_hex = ParagraphStyle("cune", parent=left, fontName="Courier", fontSize=7, leading=9)
 
-    story = [
-        Paragraph("Desprendible de nómina", title),
-        Paragraph(xml_escape(f"{tenant_name} · NIT {nit or '—'}"), sub),
-        Paragraph(xml_escape(f"Periodo {year}-{month:02d} · {status}"), sub),
-        Spacer(1, 8),
-        _p(f"<b>Trabajador:</b> {employee_name}", left),
-        _p(f"<b>Documento:</b> {document_label}", left),
-        _p(f"<b>Cargo:</b> {cargo or '—'}", left),
-        _p(f"<b>Días:</b> {days_worked} · Pago: {pay_period}", left),
-        Spacer(1, 8),
-    ]
+    header = Table(
+        [
+            [
+                [
+                    Paragraph("Desprendible de nómina", band_title),
+                    Paragraph(
+                        xml_escape(f"{tenant_name} · NIT {nit or '—'} · Periodo {year}-{month:02d} · {status}"),
+                        band_sub,
+                    ),
+                ]
+            ]
+        ],
+        colWidths=[178 * mm],
+    )
+    header.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), NAVY),
+                ("LEFTPADDING", (0, 0), (-1, -1), 12),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 12),
+                ("TOPPADDING", (0, 0), (-1, -1), 12),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 12),
+            ]
+        )
+    )
+
+    who = Table(
+        [
+            [
+                [_p("Trabajador", label), _p(employee_name, value)],
+                [_p("Documento", label), _p(document_label, value)],
+            ],
+            [
+                [_p("Cargo", label), _p(cargo or "—", value)],
+                [_p("Días / forma de pago", label), _p(f"{days_worked} · {pay_period}", value)],
+            ],
+        ],
+        colWidths=[89 * mm, 89 * mm],
+    )
+    who.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), SOFT),
+                ("BOX", (0, 0), (-1, -1), 0.6, LINE),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+
+    story = [header, Spacer(1, 10), who, Spacer(1, 10)]
 
     rows = [
-        [_p("Concepto", left), _p("Valor", right)],
+        [_p("Concepto", head), _p("Valor", head_r)],
         [_p("Sueldo del periodo", left), _p(_money(sueldo), right)],
         [_p("Auxilio de transporte", left), _p(_money(auxilio), right)],
         [_p("Horas extra y recargos", left), _p(_money(extras), right)],
@@ -94,29 +191,68 @@ def build_payroll_slip_pdf(
         rows.append([_p("Primera quincena (sueldo y auxilio a la mitad)", left), _p(_money(primera), right)])
         rows.append([_p("Segunda quincena (descuentos van aquí)", left), _p(_money(segunda), right)])
 
-    table = Table(rows, colWidths=[120 * mm, 50 * mm])
+    last = len(rows) - 1
+    table = Table(rows, colWidths=[128 * mm, 50 * mm])
     table.setStyle(
         TableStyle(
             [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("BACKGROUND", (0, 5), (-1, 5), colors.HexColor("#e2e8f0")),
-                ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#ecfdf5")),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("BACKGROUND", (0, 0), (-1, 0), BRAND),
+                ("BACKGROUND", (0, 5), (-1, 5), SOFT),
+                ("BACKGROUND", (0, 11), (-1, 11), SOFT),
+                ("BACKGROUND", (0, 12), (-1, 12), BRAND_SOFT),
+                ("FONTNAME", (0, 5), (-1, 5), "Helvetica-Bold"),
+                ("FONTNAME", (0, 11), (-1, 11), "Helvetica-Bold"),
+                ("FONTNAME", (0, 12), (-1, 12), "Helvetica-Bold"),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("TOPPADDING", (0, 0), (-1, -1), 4),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#cbd5e1")),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("LINEBELOW", (0, 1), (-1, last - 1), 0.3, LINE),
+                ("BOX", (0, 0), (-1, -1), 0.6, LINE),
             ]
         )
     )
     story.append(table)
     if cune:
-        story.append(Spacer(1, 10))
-        story.append(_p(f"CUNE: {cune}", left))
+        story.append(Spacer(1, 12))
+        qr_url = cune_catalog_url(cune, ambiente=issued_ambiente)
+        dian = Table(
+            [
+                [
+                    cune_qr_drawing(cune, ambiente=issued_ambiente, size_mm=32),
+                    [
+                        _p("Código DIAN de este mes · Autorizada", value),
+                        _p(cune, cune_hex),
+                        _p(qr_url, cune_hex),
+                    ],
+                ]
+            ],
+            colWidths=[38 * mm, 140 * mm],
+        )
+        dian.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, -1), SOFT),
+                    ("BOX", (0, 0), (-1, -1), 0.6, LINE),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                    ("TOPPADDING", (0, 0), (-1, -1), 8),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+                ]
+            )
+        )
+        story.append(dian)
     else:
         story.append(Spacer(1, 10))
-        story.append(_p("Sin CUNE: este desprendible aún no se transmitió a la DIAN.", sub))
+        story.append(
+            Paragraph(
+                xml_escape("Sin código DIAN: este desprendible aún no se transmitió a la DIAN."),
+                foot,
+            )
+        )
+    story.append(Spacer(1, 14))
+    story.append(Paragraph("CDASoft", foot))
     doc.build(story)
     return buffer.getvalue()

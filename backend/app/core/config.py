@@ -381,6 +381,12 @@ class Settings(BaseSettings):
     EMISION_PASSWORD: str = Field(default="", env="EMISION_PASSWORD")
     EMISION_SOFTWARE_ID: str = Field(default="", env="EMISION_SOFTWARE_ID")
     EMISION_SOFTWARE_PIN: str = Field(default="", env="EMISION_SOFTWARE_PIN")
+    EMISION_PREFIX: str = Field(default="NDX", env="EMISION_PREFIX")
+    EMISION_PROVEEDOR_NIT: str = Field(default="901285179", env="EMISION_PROVEEDOR_NIT")
+    EMISION_PROVEEDOR_DV: str = Field(default="0", env="EMISION_PROVEEDOR_DV")
+    EMISION_PROVEEDOR_RAZON: str = Field(default="Nodexum SAS", env="EMISION_PROVEEDOR_RAZON")
+    EMISION_TEST_EMPLOYER_NIT: str = Field(default="901285179", env="EMISION_TEST_EMPLOYER_NIT")
+    EMISION_TEST_EMPLOYER_DV: str = Field(default="0", env="EMISION_TEST_EMPLOYER_DV")
     
     class Config:
         env_file = ".env"

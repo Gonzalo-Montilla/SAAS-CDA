@@ -67,6 +67,8 @@ def ensure_tenant_baseline_schema(db):
                 nomina_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 payroll_mode VARCHAR(20) NOT NULL DEFAULT 'manual',
                 payroll_documents INTEGER NOT NULL DEFAULT 0,
+                payroll_quota INTEGER NOT NULL DEFAULT 0,
+                payroll_used INTEGER NOT NULL DEFAULT 0,
                 motocarro_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 preventiva_sin_factus BOOLEAN NOT NULL DEFAULT FALSE,
                 cuenta_principal_nombre VARCHAR(80),
@@ -99,6 +101,8 @@ def ensure_tenant_baseline_schema(db):
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS nomina_enabled BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS payroll_mode VARCHAR(20)"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS payroll_documents INTEGER"))
+    db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS payroll_quota INTEGER NOT NULL DEFAULT 0"))
+    db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS payroll_used INTEGER NOT NULL DEFAULT 0"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS motocarro_enabled BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS preventiva_sin_factus BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS cuenta_principal_nombre VARCHAR(80)"))
@@ -3249,6 +3253,21 @@ def get_db():
         db.close()
 
 
+def ensure_payroll_schema(db):
+    """Columnas nuevas de nómina en bases que ya tenían las tablas del corte 1."""
+    exists = db.execute(
+        text(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema='public' AND table_name='payroll_runs'"
+        )
+    ).scalar()
+    if not exists:
+        return
+    db.execute(text("ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS second_paid_at TIMESTAMP"))
+    db.execute(text("ALTER TABLE payroll_runs ADD COLUMN IF NOT EXISTS second_paid_from VARCHAR(120)"))
+    db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS payroll_quota INTEGER NOT NULL DEFAULT 0"))
+    db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS payroll_used INTEGER NOT NULL DEFAULT 0"))
+
+
 def init_db():
     """
     Inicializar base de datos: crear tablas y datos iniciales
@@ -3301,7 +3320,7 @@ def init_db():
         ExogenaEjecucion,
         ExogenaValidacion,
     )
-    from app.models.payroll import PayrollEmployee, PayrollRun, PayrollSlip, PayrollPool  # noqa: F401
+    from app.models.payroll import PayrollEmployee, PayrollRun, PayrollSlip, PayrollPool, PayrollProvision  # noqa: F401
     from app.core.security import get_password_hash
     from datetime import date
     
@@ -3349,6 +3368,7 @@ def init_db():
         ensure_exogena_schema(db)
         ensure_obligaciones_proveedor_schema(db)
         ensure_egreso_factura_soporte_schema(db)
+        ensure_payroll_schema(db)
         db.commit()
 
         default_tenant = db.query(Tenant).filter(

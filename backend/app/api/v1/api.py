@@ -7,6 +7,7 @@ from app.api.v1.endpoints import (
     auth,
     tenant_billing,
     saas_auth,
+    saas_payroll,
     onboarding,
     sucursales,
     vehiculos,
@@ -40,6 +41,7 @@ api_router = APIRouter()
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_router.include_router(tenant_billing.router, prefix="/tenant/billing", tags=["tenant-billing"])
 api_router.include_router(saas_auth.router, prefix="/saas/auth", tags=["saas-auth"])
+api_router.include_router(saas_payroll.router, prefix="/saas/auth", tags=["saas-payroll"])
 api_router.include_router(onboarding.router, prefix="/onboarding", tags=["onboarding"])
 api_router.include_router(sucursales.router, prefix="/sucursales", tags=["sucursales"])
 api_router.include_router(vehiculos.router, prefix="/vehiculos", tags=["vehiculos"])

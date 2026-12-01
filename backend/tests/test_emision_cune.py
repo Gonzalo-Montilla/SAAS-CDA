@@ -1,0 +1,51 @@
+from app.integrations.emision_payroll import extract_cune, extract_status_message, is_accepted
+from app.utils.payroll_qr import cune_catalog_url
+
+CUNE = "0e5acc8dd5a52f554e36c4be62208f1136654c9726371e2e5b906e821455dda419b8c8f211b94c3ed7cec3576afe5985"
+
+
+def test_extract_cune_nested_dian_response():
+    body = {
+        "data": {
+            "id": "TEST1340517",
+            "signed_xml_key": CUNE,
+            "status": 1,
+        },
+        "dianResponse": {
+            "responseDian": {
+                "Envelope": {
+                    "Body": {
+                        "GetStatusResponse": {
+                            "GetStatusResult": {
+                                "IsValid": "true",
+                                "StatusCode": "00",
+                                "StatusMessage": "La Nomina Individual NDX-1, ha sido autorizada.",
+                                "XmlDocumentKey": CUNE,
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    }
+    assert extract_cune(body) == CUNE
+    assert is_accepted(body) is True
+    assert "autorizada" in (extract_status_message(body) or "").lower()
+
+
+def test_extract_cune_ignores_nil_key():
+    body = {
+        "data": {"id": "TEST1"},
+        "dianResponse": {
+            "XmlDocumentKey": {"_attributes": {"nil": "true"}},
+        },
+    }
+    assert extract_cune(body) is None
+
+
+def test_cune_catalog_url_habilitacion():
+    url = cune_catalog_url(CUNE, ambiente=2)
+    assert "catalogo-vpfe-hab.dian.gov.co" in url
+    assert CUNE in url
+    prod = cune_catalog_url(CUNE, ambiente=1)
+    assert "catalogovpfe.dian.gov.co" in prod

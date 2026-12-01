@@ -81,9 +81,20 @@ export type PayrollSlip = {
   intereses_causados: number;
   vacaciones_causadas: number;
   vacaciones_dias: number;
+  prima_pagada?: number;
+  cesantias_pagadas?: number;
+  intereses_pagados?: number;
+  vacaciones_pagadas?: number;
+  vacaciones_pagadas_dias?: number | null;
   status: string;
   pending_adjust: boolean;
   cune?: string | null;
+  dian_note?: string | null;
+  emision_id?: string | null;
+  sequence_code?: string | null;
+  issued_ambiente?: number | null;
+  cune_qr_url?: string | null;
+  cune_qr_svg?: string | null;
 };
 
 export type PayrollRun = {
@@ -92,6 +103,10 @@ export type PayrollRun = {
   month: number;
   status: 'abierta' | 'cerrada';
   payroll_mode: 'manual' | 'test' | 'production';
+  payroll_quota?: number;
+  payroll_used?: number;
+  payroll_remaining?: number;
+  can_send_dian?: boolean;
   tenant_name?: string;
   tenant_nit?: string | null;
   slips: PayrollSlip[];
@@ -114,7 +129,38 @@ export type PayrollRun = {
   intereses_amount: number;
   vacaciones_amount: number;
   vacaciones_days: number;
+  smmlv?: number;
+  auxilio_transporte?: number;
+  hours_in_month?: number;
+  sunday_factor?: number | string;
   paid_at?: string | null;
+  paid_from?: string | null;
+  first_paid_at?: string | null;
+  first_paid_from?: string | null;
+  second_paid_at?: string | null;
+  second_paid_from?: string | null;
+  pila_paid_at?: string | null;
+  pila_paid_from?: string | null;
+  prima_pagada?: boolean;
+  cesantias_pagadas?: boolean;
+  intereses_pagados?: boolean;
+  prima_a_pagar?: number;
+  cesantias_a_pagar?: number;
+  intereses_a_pagar?: number;
+  cesantias_anio?: number | null;
+  intereses_anio?: number | null;
+};
+
+export type PayrollPayKind = 'mes' | 'primera' | 'segunda' | 'pila' | 'prima' | 'cesantias' | 'intereses' | 'vacaciones';
+export type PayrollPayFrom = 'cuenta_principal' | 'nequi' | 'daviplata';
+
+export type PayrollPayIn = {
+  kind: PayrollPayKind;
+  paid_from: PayrollPayFrom;
+  employee_id?: string;
+  vacaciones_days?: number;
+  vacaciones_start?: string;
+  vacaciones_end?: string;
 };
 
 export type PayrollCedulaLookup = {
@@ -174,6 +220,18 @@ export const payrollApi = {
   },
   reopenRun: async (runId: string) => {
     const { data } = await apiClient.post<PayrollRun>(`/payroll/runs/${runId}/reopen`);
+    return data;
+  },
+  payRun: async (runId: string, payload: PayrollPayIn) => {
+    const { data } = await apiClient.post<PayrollRun>(`/payroll/runs/${runId}/pay`, payload);
+    return data;
+  },
+  sendSlip: async (runId: string, slipId: string) => {
+    const { data } = await apiClient.post<PayrollRun>(`/payroll/runs/${runId}/slips/${slipId}/send`);
+    return data;
+  },
+  sendRun: async (runId: string) => {
+    const { data } = await apiClient.post<PayrollRun>(`/payroll/runs/${runId}/send`);
     return data;
   },
   downloadSlipPdf: async (runId: string, slipId: string, filename: string) => {

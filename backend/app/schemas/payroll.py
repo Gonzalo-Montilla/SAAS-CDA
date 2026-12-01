@@ -128,9 +128,20 @@ class PayrollSlipOut(BaseModel):
     intereses_causados: int = 0
     vacaciones_causadas: int = 0
     vacaciones_dias: Decimal = Decimal("0")
+    prima_pagada: int = 0
+    cesantias_pagadas: int = 0
+    intereses_pagados: int = 0
+    vacaciones_pagadas: int = 0
+    vacaciones_pagadas_dias: int | None = None
     status: str
     pending_adjust: bool
     cune: str | None = None
+    dian_note: str | None = None
+    emision_id: str | None = None
+    sequence_code: str | None = None
+    issued_ambiente: int | None = None
+    cune_qr_url: str | None = None
+    cune_qr_svg: str | None = None
 
     class Config:
         from_attributes = True
@@ -142,6 +153,10 @@ class PayrollRunOut(BaseModel):
     month: int
     status: str
     payroll_mode: str
+    payroll_quota: int = 0
+    payroll_used: int = 0
+    payroll_remaining: int = 0
+    can_send_dian: bool = False
     tenant_name: str = ""
     tenant_nit: str | None = None
     slips: list[PayrollSlipOut]
@@ -164,7 +179,39 @@ class PayrollRunOut(BaseModel):
     intereses_amount: int = 0
     vacaciones_amount: int = 0
     vacaciones_days: Decimal = Decimal("0")
+    smmlv: int = 0
+    auxilio_transporte: int = 0
+    hours_in_month: int = 0
+    sunday_factor: Decimal = Decimal("0")
     paid_at: datetime | None = None
+    paid_from: str | None = None
+    first_paid_at: datetime | None = None
+    first_paid_from: str | None = None
+    second_paid_at: datetime | None = None
+    second_paid_from: str | None = None
+    pila_paid_at: datetime | None = None
+    pila_paid_from: str | None = None
+    prima_pagada: bool = False
+    cesantias_pagadas: bool = False
+    intereses_pagados: bool = False
+    prima_a_pagar: int = 0
+    cesantias_a_pagar: int = 0
+    intereses_a_pagar: int = 0
+    cesantias_anio: int | None = None
+    intereses_anio: int | None = None
 
     class Config:
         from_attributes = True
+
+
+class PayrollModeIn(BaseModel):
+    mode: str = Field(pattern="^(manual|test)$")
+
+
+class PayrollPayIn(BaseModel):
+    kind: str = Field(pattern="^(mes|primera|segunda|pila|prima|cesantias|intereses|vacaciones)$")
+    paid_from: str = Field(pattern="^(cuenta_principal|nequi|daviplata)$")
+    employee_id: UUID | None = None
+    vacaciones_days: int | None = Field(default=None, ge=1, le=30)
+    vacaciones_start: date | None = None
+    vacaciones_end: date | None = None

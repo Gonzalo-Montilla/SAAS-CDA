@@ -12,23 +12,40 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.deps import get_admin, get_db, require_nomina_enabled_for_tenant
+from app.core.deps import get_active_sucursal_id, get_admin, get_db, require_nomina_enabled_for_tenant
 from app.integrations.coresoft_http import CoreSoftError, coresoft_enabled
 from app.integrations.coresoft_sarlaft import consultar_cedula
-from app.models.payroll import PayrollEmployee, PayrollRun, PayrollSlip
+from app.models.payroll import PayrollEmployee, PayrollProvision, PayrollRun, PayrollSlip
 from app.models.tenant import Tenant
 from app.models.usuario import Usuario
 from app.schemas.payroll import (
     PayrollCedulaLookupOut,
     PayrollEmployeeIn,
     PayrollEmployeeOut,
+    PayrollModeIn,
+    PayrollPayIn,
     PayrollRunOut,
     PayrollSlipOut,
     PayrollSlipPatch,
 )
-from app.services.payroll_math import SMMLV, accrued_benefits, employee_in_period, liquidate
+from app.integrations.emision_payroll import (
+    EmisionError,
+    emision_ready,
+    extract_cune,
+    extract_id,
+    extract_status_message,
+    get_payroll,
+    is_accepted,
+    is_rejected,
+    post_payroll,
+)
+from app.services.payroll_emision import build_102
+from app.services.payroll_math import accrued_benefits, employee_in_period, figures_for, hours_in_month, liquidate, sunday_factor
+from app.services.payroll_pay import extras_by_employee, benefits_for_year, pay_run, prima_period_key
 from app.services.payroll_names import pretty_person_name, split_full_name
+from app.services.payroll_pool import release_production_doc, reserve_production_doc
 from app.utils.payroll_paper import build_payroll_slip_pdf
+from app.utils.payroll_qr import cune_catalog_url, cune_qr_svg
 
 router = APIRouter(dependencies=[Depends(require_nomina_enabled_for_tenant), Depends(get_admin)])
 
@@ -64,6 +81,17 @@ def _tenant(db: Session, user: Usuario) -> Tenant:
     if tenant is None:
         raise HTTPException(status_code=404, detail="Tenant no encontrado.")
     return tenant
+
+
+def _run_has_payments(db: Session, run: PayrollRun) -> bool:
+    if run.paid_at or run.first_paid_at or run.second_paid_at or run.pila_paid_at:
+        return True
+    return (
+        db.query(PayrollProvision.id)
+        .filter(PayrollProvision.run_id == run.id)
+        .first()
+        is not None
+    )
 
 
 def _apply_math(slip: PayrollSlip, emp: PayrollEmployee, year: int, month: int) -> None:
@@ -183,9 +211,20 @@ def _slip_out(
         intereses_causados=benefits.intereses,
         vacaciones_causadas=benefits.vacaciones,
         vacaciones_dias=benefits.vacaciones_days,
+        prima_pagada=int(slip.prima_amount or 0),
+        cesantias_pagadas=int(slip.cesantias_amount or 0),
+        intereses_pagados=int(slip.intereses_amount or 0),
+        vacaciones_pagadas=int(slip.vacaciones_amount or 0),
+        vacaciones_pagadas_dias=slip.vacaciones_days,
         status=slip.status,
         pending_adjust=bool(slip.pending_adjust),
         cune=slip.cune,
+        dian_note=slip.dian_note,
+        emision_id=slip.emision_id,
+        sequence_code=slip.sequence_code,
+        issued_ambiente=slip.issued_ambiente,
+        cune_qr_url=cune_catalog_url(slip.cune, ambiente=slip.issued_ambiente) if slip.cune else None,
+        cune_qr_svg=cune_qr_svg(slip.cune, ambiente=slip.issued_ambiente) if slip.cune else None,
     )
 
 
@@ -196,33 +235,33 @@ def _run_out(db: Session, run: PayrollRun, tenant: Tenant) -> PayrollRunOut:
         .order_by(PayrollSlip.created_at.asc())
         .all()
     )
+    _refresh_pending_cune(db, tenant, slips)
     emp_ids = [s.employee_id for s in slips]
     employees = {
         e.id: e
         for e in db.query(PayrollEmployee).filter(PayrollEmployee.id.in_(emp_ids)).all()
     } if emp_ids else {}
-    year_runs = (
-        db.query(PayrollRun)
-        .filter(PayrollRun.tenant_id == tenant.id, PayrollRun.year == run.year, PayrollRun.month <= run.month)
-        .all()
-    )
-    month_by_run = {r.id: r.month for r in year_runs}
-    history = (
-        db.query(PayrollSlip).filter(PayrollSlip.run_id.in_([r.id for r in year_runs])).all()
-        if year_runs
-        else []
-    )
-    extras_sem: dict[UUID, int] = defaultdict(int)
-    extras_year: dict[UUID, int] = defaultdict(int)
-    sem_start = 1 if run.month <= 6 else 7
-    for hist in history:
-        month_n = month_by_run.get(hist.run_id)
-        if month_n is None:
-            continue
-        extras = _extras_pago(hist)
-        extras_year[hist.employee_id] += extras
-        if month_n >= sem_start:
-            extras_sem[hist.employee_id] += extras
+    extras_sem, extras_year = extras_by_employee(db, tenant.id, run.year, run.month)
+    fig = figures_for(run.year)
+    provisions = db.query(PayrollProvision).filter(PayrollProvision.tenant_id == tenant.id).all()
+    prima_key = prima_period_key(run.year, run.month)
+    prima_paid = any(p.kind == "prima" and p.period_key == prima_key for p in provisions)
+    cesantias_paid = any(p.kind == "cesantias" and p.period_key == str(run.year - 1) for p in provisions)
+    intereses_paid = any(p.kind == "intereses" and p.period_key == str(run.year - 1) for p in provisions)
+    prima_a_pagar = 0
+    cesantias_a_pagar = 0
+    intereses_a_pagar = 0
+    cesantias_anio = run.year - 1 if run.month == 2 else None
+    intereses_anio = run.year - 1 if run.month == 1 else None
+    if run.month in (1, 2):
+        try:
+            prev = benefits_for_year(db, tenant, run.year - 1)
+        except ValueError:
+            prev = {}
+        if run.month == 1:
+            intereses_a_pagar = sum(int(b.intereses) for b in prev.values())
+        if run.month == 2:
+            cesantias_a_pagar = sum(int(b.cesantias) for b in prev.values())
 
     out_slips = []
     pila = pila_pension = pila_arl = pila_caja = pila_salud = pila_sena = pila_icbf = 0
@@ -260,8 +299,10 @@ def _run_out(db: Session, run: PayrollRun, tenant: Tenant) -> PayrollRunOut:
         intereses += int(row.intereses_causados or 0)
         vacaciones += int(row.vacaciones_causadas or 0)
         vac_days += Decimal(row.vacaciones_dias or 0)
-        if int(emp.salary) >= 10 * SMMLV:
+        if int(emp.salary) >= 10 * fig.smmlv:
             exonerados = False
+    if run.month in (6, 12):
+        prima_a_pagar = prima
     run.pila_amount = pila
     return PayrollRunOut(
         id=run.id,
@@ -269,6 +310,13 @@ def _run_out(db: Session, run: PayrollRun, tenant: Tenant) -> PayrollRunOut:
         month=run.month,
         status=run.status,
         payroll_mode=_mode(tenant),
+        payroll_quota=int(getattr(tenant, "payroll_quota", 0) or 0),
+        payroll_used=int(getattr(tenant, "payroll_used", 0) or 0),
+        payroll_remaining=max(
+            0,
+            int(getattr(tenant, "payroll_quota", 0) or 0) - int(getattr(tenant, "payroll_used", 0) or 0),
+        ),
+        can_send_dian=_mode(tenant) in {"test", "production"},
         tenant_name=tenant.nombre_comercial or tenant.nombre or "",
         tenant_nit=tenant.nit_cda,
         slips=out_slips,
@@ -291,7 +339,26 @@ def _run_out(db: Session, run: PayrollRun, tenant: Tenant) -> PayrollRunOut:
         intereses_amount=intereses,
         vacaciones_amount=vacaciones,
         vacaciones_days=vac_days,
+        smmlv=fig.smmlv,
+        auxilio_transporte=fig.auxilio,
+        hours_in_month=hours_in_month(run.year, run.month),
+        sunday_factor=sunday_factor(run.year, run.month),
         paid_at=run.paid_at,
+        paid_from=run.paid_from,
+        first_paid_at=run.first_paid_at,
+        first_paid_from=run.first_paid_from,
+        second_paid_at=run.second_paid_at,
+        second_paid_from=run.second_paid_from,
+        pila_paid_at=run.pila_paid_at,
+        pila_paid_from=run.pila_paid_from,
+        prima_pagada=prima_paid,
+        cesantias_pagadas=cesantias_paid,
+        intereses_pagados=intereses_paid,
+        prima_a_pagar=prima_a_pagar,
+        cesantias_a_pagar=cesantias_a_pagar,
+        intereses_a_pagar=intereses_a_pagar,
+        cesantias_anio=cesantias_anio,
+        intereses_anio=intereses_anio,
     )
 
 
@@ -488,7 +555,7 @@ def patch_slip(
     run = db.query(PayrollRun).filter(PayrollRun.id == run_id, PayrollRun.tenant_id == tenant.id).first()
     if run is None:
         raise HTTPException(status_code=404, detail="Mes no encontrado.")
-    if run.paid_at or run.first_paid_at or run.pila_paid_at:
+    if _run_has_payments(db, run):
         raise HTTPException(status_code=409, detail="Ese mes ya se pagó.")
     slip = (
         db.query(PayrollSlip)
@@ -547,7 +614,7 @@ def reopen_run(run_id: UUID, db: Session = Depends(get_db), user: Usuario = Depe
     run = db.query(PayrollRun).filter(PayrollRun.id == run_id, PayrollRun.tenant_id == tenant.id).first()
     if run is None:
         raise HTTPException(status_code=404, detail="Mes no encontrado.")
-    if run.paid_at or run.first_paid_at or run.pila_paid_at:
+    if _run_has_payments(db, run):
         raise HTTPException(status_code=409, detail="Ese mes ya se pagó.")
     blocked = (
         db.query(PayrollSlip)
@@ -563,6 +630,248 @@ def reopen_run(run_id: UUID, db: Session = Depends(get_db), user: Usuario = Depe
     run = _sync_run(db, tenant, run.year, run.month)
     db.commit()
     db.refresh(run)
+    return _run_out(db, run, tenant)
+
+
+@router.post("/runs/{run_id}/pay", response_model=PayrollRunOut)
+def pay_payroll_run(
+    run_id: UUID,
+    payload: PayrollPayIn,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_admin),
+    sucursal_id: UUID = Depends(get_active_sucursal_id),
+):
+    tenant = _tenant(db, user)
+    run = db.query(PayrollRun).filter(PayrollRun.id == run_id, PayrollRun.tenant_id == tenant.id).first()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Mes no encontrado.")
+    extras_sem, extras_year = extras_by_employee(db, tenant.id, run.year, run.month)
+    slips = db.query(PayrollSlip).filter(PayrollSlip.run_id == run.id).all()
+    emp_ids = [s.employee_id for s in slips]
+    employees = {
+        e.id: e
+        for e in db.query(PayrollEmployee).filter(PayrollEmployee.id.in_(emp_ids)).all()
+    } if emp_ids else {}
+    slip_prima: dict[UUID, int] = {}
+    for slip in slips:
+        emp = employees.get(slip.employee_id)
+        if emp is None:
+            continue
+        benefits = accrued_benefits(
+            salary=int(emp.salary),
+            integral=bool(emp.integral_salary),
+            entry=emp.entry_date,
+            exit=emp.exit_date,
+            year=run.year,
+            month=run.month,
+            extras_semester=int(extras_sem.get(emp.id, 0)),
+            extras_year=int(extras_year.get(emp.id, 0)),
+        )
+        slip_prima[emp.id] = int(benefits.prima)
+    try:
+        pay_run(
+            db,
+            tenant=tenant,
+            user=user,
+            sucursal_id=sucursal_id,
+            run=run,
+            payload=payload,
+            slip_prima=slip_prima,
+        )
+        db.commit()
+        db.refresh(run)
+        return _run_out(db, run, tenant)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        db.rollback()
+        raise
+
+
+def _apply_emision_lookup(slip: PayrollSlip, body: dict, mode: str) -> None:
+    cune = extract_cune(body)
+    note = extract_status_message(body)
+    if note:
+        slip.dian_note = note
+    if cune:
+        slip.cune = cune
+        slip.status = "aceptada"
+        slip.issued_ambiente = 2 if mode == "test" else 1
+        return
+    if is_accepted(body):
+        slip.status = "aceptada"
+        slip.issued_ambiente = 2 if mode == "test" else 1
+        return
+    if is_rejected(body):
+        slip.status = "devuelta"
+
+
+def _refresh_pending_cune(db: Session, tenant: Tenant, slips: list[PayrollSlip]) -> None:
+    mode = _mode(tenant)
+    if mode not in {"test", "production"}:
+        return
+    dirty = False
+    for slip in slips:
+        if slip.status != "enviada" or not slip.emision_id or slip.cune:
+            continue
+        try:
+            body = get_payroll(slip.emision_id, mode=mode)
+            prev = slip.status
+            _apply_emision_lookup(slip, body, mode)
+            if slip.status != prev or slip.cune:
+                dirty = True
+        except EmisionError:
+            continue
+    if dirty:
+        db.commit()
+
+
+def _send_one_slip(db: Session, tenant: Tenant, run: PayrollRun, slip: PayrollSlip, emp: PayrollEmployee) -> None:
+    mode = _mode(tenant)
+    if mode not in {"test", "production"}:
+        raise HTTPException(
+            status_code=409,
+            detail="La nómina electrónica de este CDA aún no está activada.",
+        )
+    if run.status != "cerrada":
+        raise HTTPException(status_code=409, detail="Cierre el mes antes de enviarlo a la DIAN.")
+    if slip.status == "aceptada":
+        raise HTTPException(status_code=409, detail="Ese documento ya fue aceptado.")
+    if not emision_ready():
+        raise HTTPException(status_code=503, detail="Faltan las credenciales de e-Misión en el servidor.")
+    if slip.status == "enviada" and slip.emision_id:
+        prev = slip.status
+        try:
+            body = get_payroll(slip.emision_id, mode=mode)
+            _apply_emision_lookup(slip, body, mode)
+        except EmisionError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if mode == "production" and prev != "devuelta" and slip.status == "devuelta":
+            release_production_doc(tenant)
+        return
+    reserved = False
+    if mode == "production":
+        try:
+            reserve_production_doc(tenant)
+            reserved = True
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    consecutive = int(tenant.payroll_documents or 0) + 1
+    try:
+        payload = build_102(
+            tenant=tenant,
+            emp=emp,
+            slip=slip,
+            year=run.year,
+            month=run.month,
+            consecutive=consecutive,
+            mode=mode,
+        )
+        body = post_payroll(payload, mode=mode)
+    except ValueError as exc:
+        if reserved:
+            release_production_doc(tenant)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EmisionError as exc:
+        if reserved:
+            release_production_doc(tenant)
+        status = 400 if exc.status_code and 400 <= int(exc.status_code) < 500 else 502
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    emision_id = extract_id(body)
+    prefix = (payload.get("payroll") or {}).get("numero_secuencia_xml") or {}
+    slip.emision_id = emision_id
+    slip.sequence_code = f"{prefix.get('prefijo') or ''}{prefix.get('consecutivo') or ''}"
+    slip.status = "enviada"
+    slip.issued_on = date.today()
+    slip.issued_ambiente = 2 if mode == "test" else 1
+    tenant.payroll_documents = consecutive
+    if emision_id:
+        try:
+            looked = get_payroll(emision_id, mode=mode)
+            _apply_emision_lookup(slip, looked, mode)
+        except EmisionError:
+            pass
+    if reserved and slip.status == "devuelta":
+        release_production_doc(tenant)
+
+
+@router.patch("/mode", response_model=PayrollRunOut)
+def set_payroll_mode(
+    payload: PayrollModeIn,
+    year: int = Query(..., ge=2020, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_admin),
+):
+    del payload, year, month, db, user
+    raise HTTPException(
+        status_code=403,
+        detail="El ambiente de nómina electrónica se configura en el backoffice de CDASoft.",
+    )
+
+
+@router.post("/runs/{run_id}/slips/{slip_id}/send", response_model=PayrollRunOut)
+def send_slip_102(
+    run_id: UUID,
+    slip_id: UUID,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_admin),
+):
+    tenant = _tenant(db, user)
+    run = db.query(PayrollRun).filter(PayrollRun.id == run_id, PayrollRun.tenant_id == tenant.id).first()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Mes no encontrado.")
+    slip = (
+        db.query(PayrollSlip)
+        .filter(PayrollSlip.id == slip_id, PayrollSlip.run_id == run.id, PayrollSlip.tenant_id == tenant.id)
+        .first()
+    )
+    if slip is None:
+        raise HTTPException(status_code=404, detail="Desprendible no encontrado.")
+    emp = db.query(PayrollEmployee).filter(PayrollEmployee.id == slip.employee_id).first()
+    if emp is None:
+        raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
+    _send_one_slip(db, tenant, run, slip, emp)
+    db.commit()
+    db.refresh(run)
+    return _run_out(db, run, tenant)
+
+
+@router.post("/runs/{run_id}/send", response_model=PayrollRunOut)
+def send_run_102(run_id: UUID, db: Session = Depends(get_db), user: Usuario = Depends(get_admin)):
+    tenant = _tenant(db, user)
+    run = db.query(PayrollRun).filter(PayrollRun.id == run_id, PayrollRun.tenant_id == tenant.id).first()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Mes no encontrado.")
+    slips = db.query(PayrollSlip).filter(PayrollSlip.run_id == run.id).all()
+    employees = {
+        e.id: e
+        for e in db.query(PayrollEmployee)
+        .filter(PayrollEmployee.id.in_([s.employee_id for s in slips]))
+        .all()
+    } if slips else {}
+    sent = 0
+    last_error: HTTPException | None = None
+    for slip in slips:
+        if slip.status == "aceptada":
+            continue
+        emp = employees.get(slip.employee_id)
+        if emp is None:
+            continue
+        try:
+            _send_one_slip(db, tenant, run, slip, emp)
+            db.commit()
+            sent += 1
+        except HTTPException as exc:
+            db.rollback()
+            last_error = exc
+            if sent == 0:
+                raise
+            break
+    db.refresh(run)
+    if sent == 0 and last_error is not None:
+        raise last_error
     return _run_out(db, run, tenant)
 
 
@@ -597,6 +906,7 @@ def download_slip_pdf(
         pay_period=emp.pay_period,
         status=slip.status,
         cune=slip.cune,
+        issued_ambiente=slip.issued_ambiente,
         sueldo=slip.sueldo,
         auxilio=slip.auxilio,
         extras=extras,
@@ -622,12 +932,32 @@ def download_slip_pdf(
 
 
 @router.get("/meta")
-def payroll_meta(db: Session = Depends(get_db), user: Usuario = Depends(get_admin)):
+def payroll_meta(
+    year: int | None = Query(default=None, ge=2020, le=2100),
+    month: int | None = Query(default=None, ge=1, le=12),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_admin),
+):
     tenant = _tenant(db, user)
     today = date.today()
-    return {
+    y = year or today.year
+    m = month or today.month
+    out = {
         "payroll_mode": _mode(tenant),
-        "year": today.year,
-        "month": today.month,
-        "days_in_calendar_month": monthrange(today.year, today.month)[1],
+        "year": y,
+        "month": m,
+        "days_in_calendar_month": monthrange(y, m)[1],
+        "hours_in_month": hours_in_month(y, m),
+        "sunday_factor": str(sunday_factor(y, m)),
     }
+    try:
+        fig = figures_for(y)
+        out["smmlv"] = fig.smmlv
+        out["auxilio_transporte"] = fig.auxilio
+        out["decree_smmlv"] = fig.decree_smmlv
+        out["decree_auxilio"] = fig.decree_auxilio
+    except ValueError as exc:
+        out["smmlv"] = None
+        out["auxilio_transporte"] = None
+        out["figures_error"] = str(exc)
+    return out

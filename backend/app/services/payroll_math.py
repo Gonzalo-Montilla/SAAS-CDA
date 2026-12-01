@@ -6,9 +6,29 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-SMMLV = 1_750_905  # Decreto 1469 de 2025
-AUXILIO_TRANSPORTE = 249_095  # Decreto 1470 de 2025
 MES_COMERCIAL = 30
+IBC_TOPE_SMMLV = 25
+
+
+@dataclass(frozen=True)
+class YearFigures:
+    year: int
+    smmlv: int
+    auxilio: int
+    decree_smmlv: str
+    decree_auxilio: str
+
+
+YEAR_FIGURES: dict[int, YearFigures] = {
+    2023: YearFigures(2023, 1_160_000, 140_606, "Decreto 2613 de 2022", "Decreto 2614 de 2022"),
+    2024: YearFigures(2024, 1_300_000, 162_000, "Decreto 2292 de 2023", "Decreto 2293 de 2023"),
+    2025: YearFigures(2025, 1_423_500, 200_000, "Decreto 2227 de 2024", "Decreto 2228 de 2024"),
+    2026: YearFigures(2026, 1_750_905, 249_095, "Decreto 1469 de 2025", "Decreto 1470 de 2025"),
+}
+
+# Alias del año vigente en el producto; los cálculos usan figures_for(año del mes).
+SMMLV = YEAR_FIGURES[2026].smmlv
+AUXILIO_TRANSPORTE = YEAR_FIGURES[2026].auxilio
 
 ARL_PCT = {
     1: Decimal("0.00522"),
@@ -21,6 +41,16 @@ ARL_PCT = {
 
 def peso(value: Decimal | int | float | str) -> int:
     return int(Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def figures_for(year: int) -> YearFigures:
+    fig = YEAR_FIGURES.get(int(year))
+    if fig is None:
+        raise ValueError(
+            f"Faltan el salario mínimo y el auxilio de transporte de {year}. "
+            "Hay que cargarlos antes de liquidar ese año; no se inventan."
+        )
+    return fig
 
 
 def hours_in_month(year: int, month: int) -> int:
@@ -45,11 +75,10 @@ def sunday_factor(year: int, month: int) -> Decimal:
     return Decimal("1.75")
 
 
-def fsp_rate(salary: int, *, integral: bool) -> Decimal:
-    base = peso(Decimal(salary) * Decimal("0.70")) if integral else salary
-    if SMMLV <= 0:
+def fsp_rate(ibc: int, smmlv: int) -> Decimal:
+    if smmlv <= 0 or ibc <= 0:
         return Decimal("0")
-    ratio = Decimal(base) / Decimal(SMMLV)
+    ratio = Decimal(ibc) / Decimal(smmlv)
     if ratio <= 4:
         return Decimal("0")
     if ratio <= 16:
@@ -143,10 +172,11 @@ class AccruedBenefits:
     vacaciones_days: Decimal
 
 
-def auxilio_ficha(salary: int, integral: bool) -> int:
-    if integral or salary > (2 * SMMLV):
+def auxilio_ficha(salary: int, integral: bool, year: int) -> int:
+    fig = figures_for(year)
+    if integral or salary > (2 * fig.smmlv):
         return 0
-    return AUXILIO_TRANSPORTE
+    return fig.auxilio
 
 
 def accrued_benefits(
@@ -174,7 +204,7 @@ def accrued_benefits(
     start_sem = 1 if month <= 6 else 7
     days_sem = sum(auto_days_worked(entry, exit, year, m, 0) for m in range(start_sem, month + 1))
     days_year = sum(auto_days_worked(entry, exit, year, m, 0) for m in range(1, month + 1))
-    base = salary + auxilio_ficha(salary, integral)
+    base = salary + auxilio_ficha(salary, integral, year)
     extras_sem = peso(Decimal(max(0, int(extras_semester))) / Decimal(12))
     extras_yr = peso(Decimal(max(0, int(extras_year))) / Decimal(12))
     if integral:
@@ -215,6 +245,7 @@ def liquidate(
     libranza: int,
     risk_class: int = 1,
 ) -> PayrollMathResult:
+    fig = figures_for(year)
     in_period = employee_in_period(entry, exit, year, month)
     incap = max(0, int(incapacity_days))
     if days_touched:
@@ -268,8 +299,8 @@ def liquidate(
     factor_dom = sunday_factor(year, month)
 
     sueldo = peso(Decimal(salary) * Decimal(days) / Decimal(MES_COMERCIAL))
-    aplica_auxilio = (not integral) and salary <= (2 * SMMLV)
-    auxilio = peso(Decimal(AUXILIO_TRANSPORTE) * Decimal(days) / Decimal(MES_COMERCIAL)) if aplica_auxilio else 0
+    aplica_auxilio = (not integral) and salary <= (2 * fig.smmlv)
+    auxilio = peso(Decimal(fig.auxilio) * Decimal(days) / Decimal(MES_COMERCIAL)) if aplica_auxilio else 0
     extra_d = peso(Decimal(hora) * he_d * Decimal("1.25"))
     extra_n = peso(Decimal(hora) * he_n * Decimal("1.75"))
     extra_s = peso(Decimal(hora) * he_s * factor_dom)
@@ -280,10 +311,13 @@ def liquidate(
     devengado = sueldo + auxilio + extra_d + extra_n + extra_s + incapacidad
     ibc_base = sueldo + extra_d + extra_n + extra_s + incapacidad
     ibc = peso(Decimal(ibc_base) * Decimal("0.70")) if integral else ibc_base
+    ibc_tope = fig.smmlv * IBC_TOPE_SMMLV
+    if ibc > ibc_tope:
+        ibc = ibc_tope
 
     salud = peso(Decimal(ibc) * Decimal("0.04"))
     pension = peso(Decimal(ibc) * Decimal("0.04"))
-    fsp_pct = fsp_rate(salary, integral=integral)
+    fsp_pct = fsp_rate(ibc, fig.smmlv)
     solidaridad = peso(Decimal(ibc) * fsp_pct) if fsp_pct > 0 else 0
     prestamo = max(0, int(loan))
     lib = max(0, int(libranza))
@@ -300,7 +334,7 @@ def liquidate(
     pila_pension = peso(Decimal(ibc) * Decimal("0.12"))
     pila_arl = peso(Decimal(ibc) * ARL_PCT[risk])
     pila_caja = peso(Decimal(ibc) * Decimal("0.04"))
-    exonerado = salary < (10 * SMMLV)
+    exonerado = salary < (10 * fig.smmlv)
     pila_salud = 0 if exonerado else peso(Decimal(ibc) * Decimal("0.085"))
     pila_sena = 0 if exonerado else peso(Decimal(ibc) * Decimal("0.02"))
     pila_icbf = 0 if exonerado else peso(Decimal(ibc) * Decimal("0.03"))
