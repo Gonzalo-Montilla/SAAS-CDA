@@ -1444,7 +1444,7 @@ export default function Nomina() {
                         >
                           Ver desprendible
                         </button>
-                        {!open && run.can_send_dian && slip.status === 'aceptada' && slip.pending_adjust && (
+                        {!open && run?.can_send_dian && slip.status === 'aceptada' && slip.pending_adjust && (
                           <button
                             type="button"
                             className="btn-corporate-primary"
@@ -1462,7 +1462,7 @@ export default function Nomina() {
                             Enviar nota de ajuste
                           </button>
                         )}
-                        {!open && run.can_send_dian && slip.status === 'aceptada' && (
+                        {!open && run?.can_send_dian && slip.status === 'aceptada' && (
                           <button
                             type="button"
                             className="btn-corporate-muted px-4"
@@ -1480,7 +1480,7 @@ export default function Nomina() {
                             Anular en la DIAN
                           </button>
                         )}
-                        {!open && run.can_send_dian && slip.status !== 'aceptada' && (
+                        {!open && run?.can_send_dian && slip.status !== 'aceptada' && (
                           <button
                             type="button"
                             className="btn-corporate-primary"
