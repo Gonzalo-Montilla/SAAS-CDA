@@ -218,11 +218,9 @@ def _payroll_body(
         "sueldo_trabajado": money2(slip.sueldo),
     }
     if int(slip.auxilio or 0) > 0:
-        # e-Misión pide un arreglo. Un objeto suelto no lo escribe en el XML
-        # y el total queda por encima de los conceptos.
-        devengados["transporte"] = [
-            {"auxilio": money2(slip.auxilio), "aloj_s": 0, "aloj_ns": 0}
-        ]
+        # Lista, si no e-Misión no escribe el auxilio. Sin viáticos en cero:
+        # la DIAN rechaza ViaticoManuAlojS/NS cuando van en 0 (NIAE072 y NIAE073).
+        devengados["transporte"] = [{"auxilio": money2(slip.auxilio)}]
     he_d = hours2(slip.extra_diurna)
     he_n = hours2(slip.extra_nocturna)
     he_s = hours2(slip.extra_domingo)

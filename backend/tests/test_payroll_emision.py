@@ -122,7 +122,7 @@ def test_dominical_de_2026_sale_al_90_y_el_auxilio_en_lista(monkeypatch):
         mode="test",
     )
     dev = payload["payroll"]["devengados"]
-    assert dev["transporte"][0]["auxilio"] == 249095.0
+    assert dev["transporte"][0] == {"auxilio": 249095.0}
     assert dev["heddfs"] == [{"cantidad": 1.0, "porcentaje": 90, "pago": 15842.0}]
 
 
