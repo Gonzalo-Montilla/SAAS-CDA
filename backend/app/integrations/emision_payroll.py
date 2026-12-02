@@ -1,6 +1,7 @@
 """Cliente HTTP e-Misión Integra (SSO + 102 de pruebas/producción)."""
 from __future__ import annotations
 
+import base64
 import re
 import time
 from typing import Any
@@ -177,13 +178,48 @@ def _as_cune(val: Any) -> str | None:
     return None
 
 
+def payroll_cune(body: dict[str, Any]) -> str | None:
+    """CUNE escrito en InformacionGeneral. No es el identificador que devuelve la DIAN.
+
+    En la respuesta, el documento autorizado queda con el UUID de XmlDocumentKey
+    (signed_xml_key). La anulación que pasó citó ese UUID. El de InformacionGeneral
+    es otro hash: citarlo también lo rechazó la DIAN.
+    """
+    blobs: list[str] = []
+    sources = [body]
+    data = body.get("data") if isinstance(body, dict) else None
+    if isinstance(data, dict):
+        sources.append(data)
+    for source in sources:
+        for key, val in source.items():
+            if str(key).lower() in {"xml_base64_bytes", "signed_xml", "xmlbase64bytes"} and isinstance(val, str) and val.strip():
+                blobs.append(val)
+    for blob in blobs:
+        try:
+            text = base64.b64decode(blob).decode("utf-8", errors="ignore")
+        except Exception:
+            continue
+        tag = re.search(r"<InformacionGeneral\b[^>]*>", text)
+        if not tag:
+            continue
+        match = re.search(r'\bCUNE="([0-9a-fA-F]{96})"', tag.group(0))
+        if match:
+            return match.group(1).lower()
+    return None
+
+
 def extract_cune(body: dict[str, Any]) -> str | None:
-    found = _walk_cunes(body)
+    found = extract_cunes(body)
     return found[0] if found else None
 
 
 def extract_cunes(body: dict[str, Any]) -> list[str]:
-    return _walk_cunes(body)
+    """Primero el UUID que devuelve la DIAN. El CUNE del XML solo si no vino ese UUID."""
+    found = _walk_cunes(body)
+    payroll = payroll_cune(body)
+    if payroll and payroll not in found:
+        found.append(payroll)
+    return found
 
 
 def _walk_cunes(obj: Any, depth: int = 0, found: list[str] | None = None) -> list[str]:
@@ -212,12 +248,38 @@ def _walk_cunes(obj: Any, depth: int = 0, found: list[str] | None = None) -> lis
 
 def extract_generation(body: dict[str, Any]) -> tuple[str | None, str | None]:
     """Fecha y hora de generación del documento, si el PT las devuelve."""
-    fecha: str | None = None
-    hora: str | None = None
-    _walk_generation(body, box := {"fecha": None, "hora": None})
-    fecha = box["fecha"]
-    hora = box["hora"]
-    return fecha, hora
+    box: dict[str, str | None] = {"fecha": None, "hora": None}
+    _walk_generation(body, box)
+    if not box["fecha"] or not box["hora"]:
+        xml_fecha, xml_hora = _generation_from_xml(body)
+        box["fecha"] = box["fecha"] or xml_fecha
+        box["hora"] = box["hora"] or xml_hora
+    return box["fecha"], box["hora"]
+
+
+def _generation_from_xml(body: dict[str, Any]) -> tuple[str | None, str | None]:
+    """La hora real va en el XML firmado. El JSON de consulta no la trae suelta."""
+    blobs: list[str] = []
+    sources = [body]
+    data = body.get("data")
+    if isinstance(data, dict):
+        sources.append(data)
+    for source in sources:
+        for key, val in source.items():
+            if str(key).lower() in {"xml_base64_bytes", "signed_xml", "xmlbase64bytes"} and isinstance(val, str) and val.strip():
+                blobs.append(val)
+    for blob in blobs:
+        try:
+            text = base64.b64decode(blob).decode("utf-8", errors="ignore")
+        except Exception:
+            continue
+        tag = re.search(r"<([^>]*\bHoraGen=\"(\d{2}:\d{2}:\d{2})[^\"]*\"[^>]*)>", text)
+        if not tag:
+            continue
+        hora = tag.group(2)
+        fecha_match = re.search(r'FechaGen="(\d{4}-\d{2}-\d{2})"', tag.group(1))
+        return (fecha_match.group(1) if fecha_match else None), hora
+    return None, None
 
 
 def _walk_generation(obj: Any, box: dict[str, str | None], depth: int = 0) -> None:

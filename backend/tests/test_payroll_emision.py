@@ -94,7 +94,7 @@ def test_102_pruebas_usa_nit_nodexum(monkeypatch):
     assert payroll["informacion_general"]["ambiente"] == 2
     assert payroll["informacion_general"]["tipo_xml"] == "102"
     assert payroll["proveedor_xml"]["software_id"] == "soft-id"
-    assert payroll["devengados"]["transporte"]["auxilio"] == 249095.0
+    assert payroll["devengados"]["transporte"][0]["auxilio"] == 249095.0
     assert payroll["trabajador"]["tipo_documento"] == "13"
     assert payroll["trabajador"]["tipo_contrato"] == "2"
     assert "heds" not in payroll["devengados"]
@@ -105,6 +105,25 @@ def test_102_pruebas_usa_nit_nodexum(monkeypatch):
     hora = payroll["informacion_general"]["hora_gen"]
     assert hora.count(":") == 2 and len(hora) == 8
     assert "-" not in hora
+
+
+def test_dominical_de_2026_sale_al_90_y_el_auxilio_en_lista(monkeypatch):
+    from app.core import config as cfg
+
+    monkeypatch.setattr(cfg.settings, "EMISION_SOFTWARE_ID", "soft-id")
+    monkeypatch.setattr(cfg.settings, "EMISION_SOFTWARE_PIN", "51423")
+    payload = build_102(
+        tenant=_tenant(),
+        emp=_emp(),
+        slip=_slip(extra_domingo=Decimal("1"), extra_domingo_pago=15_842),
+        year=2026,
+        month=10,
+        consecutive=3,
+        mode="test",
+    )
+    dev = payload["payroll"]["devengados"]
+    assert dev["transporte"][0]["auxilio"] == 249095.0
+    assert dev["heddfs"] == [{"cantidad": 1.0, "porcentaje": 90, "pago": 15842.0}]
 
 
 def test_102_no_usa_id_factus_como_divipola(monkeypatch):

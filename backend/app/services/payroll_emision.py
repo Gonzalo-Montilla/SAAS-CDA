@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from app.core.config import settings
 from app.models.payroll import PayrollEmployee, PayrollSlip
 from app.models.tenant import Tenant
+from app.services.payroll_math import sunday_factor
 from app.utils.factus_validators import digito_verificacion_nit_colombia, solo_digitos
 
 BOGOTA = ZoneInfo("America/Bogota")
@@ -217,16 +218,23 @@ def _payroll_body(
         "sueldo_trabajado": money2(slip.sueldo),
     }
     if int(slip.auxilio or 0) > 0:
-        devengados["transporte"] = {"auxilio": money2(slip.auxilio), "aloj_s": 0, "aloj_ns": 0}
+        # e-Misión pide un arreglo. Un objeto suelto no lo escribe en el XML
+        # y el total queda por encima de los conceptos.
+        devengados["transporte"] = [
+            {"auxilio": money2(slip.auxilio), "aloj_s": 0, "aloj_ns": 0}
+        ]
     he_d = hours2(slip.extra_diurna)
     he_n = hours2(slip.extra_nocturna)
     he_s = hours2(slip.extra_domingo)
+    sunday_pct = int((sunday_factor(year, month) - Decimal("1")) * Decimal("100"))
     if he_d > 0 and int(slip.extra_diurna_pago or 0) > 0:
-        devengados["heds"] = [{"cantidad": he_d, "pago": money2(slip.extra_diurna_pago)}]
+        devengados["heds"] = [{"cantidad": he_d, "porcentaje": 25, "pago": money2(slip.extra_diurna_pago)}]
     if he_n > 0 and int(slip.extra_nocturna_pago or 0) > 0:
-        devengados["hens"] = [{"cantidad": he_n, "pago": money2(slip.extra_nocturna_pago)}]
+        devengados["hens"] = [{"cantidad": he_n, "porcentaje": 75, "pago": money2(slip.extra_nocturna_pago)}]
     if he_s > 0 and int(slip.extra_domingo_pago or 0) > 0:
-        devengados["heddfs"] = [{"cantidad": he_s, "pago": money2(slip.extra_domingo_pago)}]
+        devengados["heddfs"] = [
+            {"cantidad": he_s, "porcentaje": sunday_pct, "pago": money2(slip.extra_domingo_pago)}
+        ]
     if int(slip.incapacidad or 0) > 0:
         devengados["incapacidad"] = money2(slip.incapacidad)
     if int(slip.prima_amount or 0) > 0:

@@ -4,6 +4,7 @@ from calendar import monthrange
 from collections import defaultdict, deque
 from datetime import date
 from decimal import Decimal
+import re
 import time
 from uuid import UUID
 
@@ -244,7 +245,6 @@ def _run_out(db: Session, run: PayrollRun, tenant: Tenant) -> PayrollRunOut:
         .order_by(PayrollSlip.created_at.asc())
         .all()
     )
-    _refresh_pending_cune(db, tenant, slips)
     emp_ids = [s.employee_id for s in slips]
     employees = {
         e.id: e
@@ -571,9 +571,9 @@ def patch_slip(
     )
     if slip is None:
         raise HTTPException(status_code=404, detail="Desprendible no encontrado.")
-    if _run_has_payments(db, run) and slip.status != "aceptada":
+    if _run_has_payments(db, run) and slip.status not in {"aceptada", "anulada"}:
         raise HTTPException(status_code=409, detail="Ese mes ya se pagó.")
-    if run.status != "abierta" and slip.status not in {"aceptada"}:
+    if run.status != "abierta" and slip.status not in {"aceptada", "anulada"}:
         raise HTTPException(status_code=409, detail="Ese mes ya está cerrado. Ábrelo para corregir.")
     emp = db.query(PayrollEmployee).filter(PayrollEmployee.id == slip.employee_id).first()
     if emp is None:
@@ -717,6 +717,19 @@ def _document_cune(slip: PayrollSlip, body: dict) -> str | None:
     return fresh[0] if fresh else None
 
 
+def _error_hint(body: dict) -> str | None:
+    data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    raw = data.get("errors") if isinstance(data, dict) else None
+    if not raw:
+        return None
+    text = raw if isinstance(raw, str) else str(raw)
+    rules = re.findall(r"Regla:\s*[^,]{1,12},\s*Rechazo:\s*[^\"\\]{8,160}", text)
+    if rules:
+        return " ".join(rules)[:280]
+    cleaned = " ".join(text.split())
+    return cleaned[:240] if cleaned else None
+
+
 def _note_rejected(body: dict) -> bool:
     data = body.get("data") if isinstance(body.get("data"), dict) else body
     if not isinstance(data, dict):
@@ -745,6 +758,9 @@ def _apply_emision_lookup(slip: PayrollSlip, body: dict, mode: str) -> None:
             if is_rejected(body):
                 if restore_authorized(slip):
                     detail = note or "La DIAN rechazó la nota de ajuste."
+                    hint = _error_hint(body)
+                    if hint and hint not in detail:
+                        detail = f"{detail} {hint}"
                     if "vigente" not in detail.lower():
                         detail = f"{detail} Sigue vigente el documento anterior."
                     slip.dian_note = detail[:400]
@@ -782,26 +798,6 @@ def _apply_emision_lookup(slip: PayrollSlip, body: dict, mode: str) -> None:
         if slip.cune:
             capture_authorized(slip)
         return
-
-
-def _refresh_pending_cune(db: Session, tenant: Tenant, slips: list[PayrollSlip]) -> None:
-    mode = _mode(tenant)
-    if mode not in {"test", "production"}:
-        return
-    dirty = False
-    for slip in slips:
-        if slip.status != "enviada" or not slip.emision_id or slip.cune:
-            continue
-        try:
-            body = get_payroll(slip.emision_id, mode=mode)
-            prev = slip.status
-            _apply_emision_lookup(slip, body, mode)
-            if slip.status != prev or slip.cune:
-                dirty = True
-        except EmisionError:
-            continue
-    if dirty:
-        db.commit()
 
 
 def _emision_failure(exc: EmisionError, *, consulting: bool) -> HTTPException:
@@ -919,6 +915,11 @@ def _send_adjustment(
                 slip.issued_on = date.fromisoformat(fecha)
         except EmisionError:
             pass
+    if not slip.issued_time or not slip.issued_on:
+        raise HTTPException(
+            status_code=409,
+            detail="No tenemos la hora en que la DIAN autorizó ese documento. No se envió la nota.",
+        )
     if kind == "eliminar" and not snapshot_dict(slip):
         capture_authorized(slip)
     if not snapshot_dict(slip):
