@@ -41,13 +41,22 @@ class TarifaCreate(BaseModel):
 
 
 class TarifaUpdate(BaseModel):
-    """Actualizar tarifa"""
+    """Actualizar tarifa.
+
+    El año, las fechas y la antigüedad se pueden corregir en una tarifa ya creada.
+    antiguedad_max en null significa «sin tope». Si el campo no viene, se deja como está.
+    """
     valor_rtm: Optional[Decimal] = Field(default=None, ge=0)
     valor_terceros_runt: Optional[Decimal] = Field(default=None, ge=0)
     valor_terceros_sicov: Optional[Decimal] = Field(default=None, ge=0)
     valor_terceros_bancarizacion: Optional[Decimal] = Field(default=None, ge=0)
     valor_terceros_ansv: Optional[Decimal] = Field(default=None, ge=0)
     activa: Optional[bool] = None
+    ano_vigencia: Optional[int] = Field(default=None, ge=1980, le=2050)
+    vigencia_inicio: Optional[date] = None
+    vigencia_fin: Optional[date] = None
+    antiguedad_min: Optional[int] = Field(default=None, ge=0)
+    antiguedad_max: Optional[int] = Field(default=None, ge=0)
 
 
 class TarifaResponse(BaseModel):

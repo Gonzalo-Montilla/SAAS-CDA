@@ -53,7 +53,7 @@ export const tarifasApi = {
   },
 
   // Actualizar tarifa (solo admin)
-  actualizar: async (id: string, data: Partial<Tarifa>): Promise<Tarifa> => {
+  actualizar: async (id: string, data: Record<string, unknown>): Promise<Tarifa> => {
     const response = await apiClient.put<Tarifa>(`/tarifas/${id}`, data);
     return response.data;
   },

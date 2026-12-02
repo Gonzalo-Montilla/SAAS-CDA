@@ -73,6 +73,37 @@ def _dates_overlap(start_a: date, end_a: date, start_b: date, end_b: date) -> bo
     return start_a <= end_b and start_b <= end_a
 
 
+_CAMPOS_DINERO = (
+    "valor_rtm",
+    "valor_terceros_runt",
+    "valor_terceros_sicov",
+    "valor_terceros_bancarizacion",
+    "valor_terceros_ansv",
+)
+
+
+def _decimal_igual(nuevo, actual) -> bool:
+    """True si el valor enviado es el mismo que ya está guardado."""
+    if nuevo is None or actual is None:
+        return nuevo is None and actual is None
+    return Decimal(nuevo) == Decimal(actual)
+
+
+def _pidio_cambiar_dinero(tarifa_data: TarifaUpdate, tarifa: Tarifa) -> bool:
+    """El precio solo se reescribe si algún monto enviado es distinto al guardado.
+
+    Desactivar (o corregir el año) reenvía los mismos números. En tarifas viejas
+    el desglose a veces no suma el total guardado: no hay que recalcularlo.
+    """
+    campos = tarifa_data.model_fields_set
+    for nombre in _CAMPOS_DINERO:
+        if nombre not in campos:
+            continue
+        if not _decimal_igual(getattr(tarifa_data, nombre), getattr(tarifa, nombre)):
+            return True
+    return False
+
+
 @router.get("/vigentes", response_model=List[TarifaResponse])
 def obtener_tarifas_vigentes(
     sucursal_id: Optional[UUID] = Query(default=None),
@@ -244,17 +275,58 @@ def actualizar_tarifa(
             detail="Tarifa no encontrada"
         )
     _assert_puede_escribir_precio(db, admin, tarifa.sucursal_id)
+    campos = tarifa_data.model_fields_set
 
-    # Si se reactiva una tarifa, validamos que no colisione con otra tarifa activa
-    # del mismo tenant/tipo/año en rango de fechas + antigüedad.
+    if "ano_vigencia" in campos and tarifa_data.ano_vigencia is not None:
+        tarifa.ano_vigencia = tarifa_data.ano_vigencia
+    if "vigencia_inicio" in campos:
+        if tarifa_data.vigencia_inicio is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="La fecha de inicio de vigencia es obligatoria.",
+            )
+        tarifa.vigencia_inicio = tarifa_data.vigencia_inicio
+    if "vigencia_fin" in campos:
+        if tarifa_data.vigencia_fin is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="La fecha de fin de vigencia es obligatoria.",
+            )
+        tarifa.vigencia_fin = tarifa_data.vigencia_fin
+    if "antiguedad_min" in campos:
+        if tarifa_data.antiguedad_min is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="La antigüedad mínima es obligatoria.",
+            )
+        tarifa.antiguedad_min = tarifa_data.antiguedad_min
+    if "antiguedad_max" in campos:
+        tarifa.antiguedad_max = tarifa_data.antiguedad_max
+
+    if tarifa.vigencia_fin <= tarifa.vigencia_inicio:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La fecha fin de vigencia tiene que ser posterior a la fecha de inicio.",
+        )
+    if tarifa.antiguedad_max is not None and tarifa.antiguedad_max < tarifa.antiguedad_min:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La antigüedad máxima no puede ser menor que la mínima.",
+        )
+
+    cambia_rango = bool(
+        {"vigencia_inicio", "vigencia_fin", "antiguedad_min", "antiguedad_max"} & campos
+    )
+    activa_final = tarifa_data.activa if tarifa_data.activa is not None else tarifa.activa
     activar_solicitado = tarifa_data.activa is True and tarifa.activa is False
-    if activar_solicitado:
+    # El año solo agrupa la lista. Las fechas y la antigüedad son las que cobran.
+    # Por eso un cambio de año no busca solape; un cambio de fechas o de edad sí.
+    if activa_final and (cambia_rango or activar_solicitado):
         candidatas = _filtro_sucursal_tarifa(
             db.query(Tarifa).filter(
                 and_(
                     Tarifa.tenant_id == admin.tenant_id,
                     Tarifa.id != tarifa.id,
-                    Tarifa.ano_vigencia == tarifa.ano_vigencia,
                     Tarifa.tipo_vehiculo == tarifa.tipo_vehiculo,
                     Tarifa.activa == True,
                 )
@@ -282,69 +354,73 @@ def actualizar_tarifa(
             None,
         )
         if conflicto:
+            verbo = "activar" if activar_solicitado and not cambia_rango else "guardar"
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    "No se puede activar esta tarifa porque se solapa con otra tarifa activa "
-                    f"(rango existente: {conflicto.antiguedad_min}-{conflicto.antiguedad_max or '∞'} años)."
+                    f"No se puede {verbo} esta tarifa porque se solapa con otra tarifa activa "
+                    f"({conflicto.vigencia_inicio.isoformat()} a {conflicto.vigencia_fin.isoformat()}, "
+                    f"rango {conflicto.antiguedad_min}-{conflicto.antiguedad_max or '∞'} años)."
                 ),
             )
-    
-    runt = (
-        tarifa_data.valor_terceros_runt
-        if tarifa_data.valor_terceros_runt is not None
-        else tarifa.valor_terceros_runt
-    )
-    sicov = (
-        tarifa_data.valor_terceros_sicov
-        if tarifa_data.valor_terceros_sicov is not None
-        else tarifa.valor_terceros_sicov
-    )
-    bancar = (
-        tarifa_data.valor_terceros_bancarizacion
-        if tarifa_data.valor_terceros_bancarizacion is not None
-        else tarifa.valor_terceros_bancarizacion
-    )
-    ansv = (
-        tarifa_data.valor_terceros_ansv
-        if tarifa_data.valor_terceros_ansv is not None
-        else tarifa.valor_terceros_ansv
-    )
-    valor_terceros_efectivo = _suma_terceros_desglose(runt, sicov, bancar, ansv)
-    es_pruebas_auditoria = (tarifa.tipo_vehiculo or "").strip().lower() == "pruebas_auditoria"
-    if es_pruebas_auditoria:
-        if valor_terceros_efectivo != 0:
+
+    if _pidio_cambiar_dinero(tarifa_data, tarifa):
+        runt = (
+            tarifa_data.valor_terceros_runt
+            if tarifa_data.valor_terceros_runt is not None
+            else tarifa.valor_terceros_runt
+        )
+        sicov = (
+            tarifa_data.valor_terceros_sicov
+            if tarifa_data.valor_terceros_sicov is not None
+            else tarifa.valor_terceros_sicov
+        )
+        bancar = (
+            tarifa_data.valor_terceros_bancarizacion
+            if tarifa_data.valor_terceros_bancarizacion is not None
+            else tarifa.valor_terceros_bancarizacion
+        )
+        ansv = (
+            tarifa_data.valor_terceros_ansv
+            if tarifa_data.valor_terceros_ansv is not None
+            else tarifa.valor_terceros_ansv
+        )
+        valor_terceros_efectivo = _suma_terceros_desglose(runt, sicov, bancar, ansv)
+        es_pruebas_auditoria = (tarifa.tipo_vehiculo or "").strip().lower() == "pruebas_auditoria"
+        if es_pruebas_auditoria:
+            if valor_terceros_efectivo != 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Para 'pruebas_auditoria' la suma de terceros debe ser 0.",
+                )
+        elif valor_terceros_efectivo <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Para 'pruebas_auditoria' la suma de terceros debe ser 0.",
+                detail="La suma de terceros (RUNT + SICOV + Bancarización + ANSV) debe ser mayor a cero.",
             )
-    elif valor_terceros_efectivo <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La suma de terceros (RUNT + SICOV + Bancarización + ANSV) debe ser mayor a cero.",
-        )
 
-    valor_rtm_efectivo = tarifa_data.valor_rtm if tarifa_data.valor_rtm is not None else tarifa.valor_rtm
-    if es_pruebas_auditoria:
-        if valor_rtm_efectivo != 0:
+        valor_rtm_efectivo = tarifa_data.valor_rtm if tarifa_data.valor_rtm is not None else tarifa.valor_rtm
+        if es_pruebas_auditoria:
+            if valor_rtm_efectivo != 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Para 'pruebas_auditoria' el valor RTM debe ser 0.",
+                )
+        elif valor_rtm_efectivo <= 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Para 'pruebas_auditoria' el valor RTM debe ser 0.",
+                detail="El valor RTM debe ser mayor a cero.",
             )
-    elif valor_rtm_efectivo <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El valor RTM debe ser mayor a cero.",
-        )
-    total_calculado = valor_rtm_efectivo + valor_terceros_efectivo
+        total_calculado = valor_rtm_efectivo + valor_terceros_efectivo
 
-    tarifa.valor_rtm = valor_rtm_efectivo
-    tarifa.valor_terceros_runt = runt
-    tarifa.valor_terceros_sicov = sicov
-    tarifa.valor_terceros_bancarizacion = bancar
-    tarifa.valor_terceros_ansv = ansv
-    tarifa.valor_terceros = valor_terceros_efectivo
-    tarifa.valor_total = total_calculado
+        tarifa.valor_rtm = valor_rtm_efectivo
+        tarifa.valor_terceros_runt = runt
+        tarifa.valor_terceros_sicov = sicov
+        tarifa.valor_terceros_bancarizacion = bancar
+        tarifa.valor_terceros_ansv = ansv
+        tarifa.valor_terceros = valor_terceros_efectivo
+        tarifa.valor_total = total_calculado
+
     if tarifa_data.activa is not None:
         tarifa.activa = tarifa_data.activa
     

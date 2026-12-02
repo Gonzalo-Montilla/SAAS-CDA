@@ -39,6 +39,46 @@ function parseTerceroInput(value: string): number {
   return parsePositiveInt(t);
 }
 
+/** La API manda los montos como texto ("142726.00"). Sumarlos con + los pega, no los suma. */
+function moneyNumber(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string') {
+    const n = Number(value.trim().replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+function fechaInput(value: string | undefined | null): string {
+  if (!value) return '';
+  return String(value).slice(0, 10);
+}
+
+/** 01/01 y 31/12 del mismo año. Un rango de varios años no entra aquí. */
+function esAnioCalendario(inicio: string, fin: string): boolean {
+  return (
+    /^\d{4}-01-01$/.test(inicio) &&
+    /^\d{4}-12-31$/.test(fin) &&
+    inicio.slice(0, 4) === fin.slice(0, 4)
+  );
+}
+
+function apiErrorText(error: any, fallback: string): string {
+  const detail = error?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item.msg === 'string') return item.msg;
+        return '';
+      })
+      .filter(Boolean);
+    if (parts.length) return parts.join(' ');
+  }
+  return fallback;
+}
+
 /**
  * Evita cambios accidentales con la rueda del mouse en inputs numéricos.
  * Se desenfoca el campo para que el scroll siga desplazando la pantalla.
@@ -268,13 +308,12 @@ function TarifasRTM({
               </tr>
             </thead>
             <tbody>
-              {tarifasDelAno
+              {[...tarifasDelAno]
                 .sort((a, b) => {
-                  // Ordenar por tipo de vehículo primero, luego por antigüedad
-                  if (a.tipo_vehiculo !== b.tipo_vehiculo) {
-                    return a.tipo_vehiculo.localeCompare(b.tipo_vehiculo);
-                  }
-                  return a.antiguedad_min - b.antiguedad_min;
+                  const tipoA = String(a.tipo_vehiculo || '');
+                  const tipoB = String(b.tipo_vehiculo || '');
+                  if (tipoA !== tipoB) return tipoA.localeCompare(tipoB);
+                  return Number(a.antiguedad_min) - Number(b.antiguedad_min);
                 })
                 .map((tarifa) => {
                   // Etiqueta legible para tipo de vehículo
@@ -413,7 +452,7 @@ function ModalTarifa({
       showToast(
         'error',
         'Error al crear tarifa',
-        error?.response?.data?.detail || 'No fue posible crear la tarifa. Intenta nuevamente.'
+        apiErrorText(error, 'No fue posible crear la tarifa. Intenta nuevamente.')
       );
     },
   });
@@ -645,16 +684,16 @@ function ModalTarifa({
                 </label>
                 <input
                   type="number"
-                  value={formData.valor_rtm}
+                  value={formData.valor_rtm === 0 ? '' : formData.valor_rtm}
                   onWheel={preventNumberWheelChange}
                   onChange={(e) => {
                     setFormError('');
-                    setFormData({ ...formData, valor_rtm: parsePositiveInt(e.target.value) });
+                    setFormData({ ...formData, valor_rtm: parseTerceroInput(e.target.value) });
                   }}
                   className="input-corporate"
-                  required
                   step="any"
                   min={0}
+                  placeholder="0"
                 />
               </div>
 
@@ -750,16 +789,21 @@ function ModalEditarTarifa({ tarifa, onClose }: { tarifa: Tarifa; onClose: () =>
   const { showToast } = useToast();
   const [formError, setFormError] = useState('');
   const [formData, setFormData] = useState({
-    valor_rtm: tarifa.valor_rtm,
-    valor_terceros_runt: tarifa.valor_terceros_runt ?? 0,
-    valor_terceros_sicov: tarifa.valor_terceros_sicov ?? 0,
-    valor_terceros_bancarizacion: tarifa.valor_terceros_bancarizacion ?? 0,
-    valor_terceros_ansv: tarifa.valor_terceros_ansv ?? 0,
+    ano_vigencia: tarifa.ano_vigencia,
+    vigencia_inicio: fechaInput(tarifa.vigencia_inicio),
+    vigencia_fin: fechaInput(tarifa.vigencia_fin),
+    antiguedad_min: tarifa.antiguedad_min ?? 0,
+    antiguedad_max: tarifa.antiguedad_max ?? null as number | null,
+    valor_rtm: moneyNumber(tarifa.valor_rtm),
+    valor_terceros_runt: moneyNumber(tarifa.valor_terceros_runt),
+    valor_terceros_sicov: moneyNumber(tarifa.valor_terceros_sicov),
+    valor_terceros_bancarizacion: moneyNumber(tarifa.valor_terceros_bancarizacion),
+    valor_terceros_ansv: moneyNumber(tarifa.valor_terceros_ansv),
     activa: tarifa.activa,
   });
 
   const editarMutation = useMutation({
-    mutationFn: (data: typeof formData) => tarifasApi.actualizar(tarifa.id, data),
+    mutationFn: (data: Record<string, unknown>) => tarifasApi.actualizar(tarifa.id, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tarifas-todas'] });
       showToast('success', 'Tarifa actualizada', 'La tarifa RTM se actualizó correctamente.');
@@ -769,7 +813,7 @@ function ModalEditarTarifa({ tarifa, onClose }: { tarifa: Tarifa; onClose: () =>
       showToast(
         'error',
         'Error al actualizar tarifa',
-        error?.response?.data?.detail || 'No fue posible actualizar la tarifa. Intenta nuevamente.'
+        apiErrorText(error, 'No fue posible actualizar la tarifa. Intenta nuevamente.')
       );
     },
   });
@@ -780,15 +824,41 @@ function ModalEditarTarifa({ tarifa, onClose }: { tarifa: Tarifa; onClose: () =>
     formData.valor_terceros_bancarizacion +
     formData.valor_terceros_ansv;
   const totalCliente = formData.valor_rtm + sumaTerceros;
+  const dineroOriginal = {
+    valor_rtm: moneyNumber(tarifa.valor_rtm),
+    valor_terceros_runt: moneyNumber(tarifa.valor_terceros_runt),
+    valor_terceros_sicov: moneyNumber(tarifa.valor_terceros_sicov),
+    valor_terceros_bancarizacion: moneyNumber(tarifa.valor_terceros_bancarizacion),
+    valor_terceros_ansv: moneyNumber(tarifa.valor_terceros_ansv),
+  };
   const sumaTercerosOriginal =
-    (tarifa.valor_terceros_runt ?? 0) +
-    (tarifa.valor_terceros_sicov ?? 0) +
-    (tarifa.valor_terceros_bancarizacion ?? 0) +
-    (tarifa.valor_terceros_ansv ?? 0);
-  const totalClienteOriginal = Number(tarifa.valor_rtm) + sumaTercerosOriginal;
+    dineroOriginal.valor_terceros_runt +
+    dineroOriginal.valor_terceros_sicov +
+    dineroOriginal.valor_terceros_bancarizacion +
+    dineroOriginal.valor_terceros_ansv;
   const esPruebasAuditoria = tarifa.tipo_vehiculo === 'pruebas_auditoria';
+  const dineroCambio =
+    formData.valor_rtm !== dineroOriginal.valor_rtm ||
+    formData.valor_terceros_runt !== dineroOriginal.valor_terceros_runt ||
+    formData.valor_terceros_sicov !== dineroOriginal.valor_terceros_sicov ||
+    formData.valor_terceros_bancarizacion !== dineroOriginal.valor_terceros_bancarizacion ||
+    formData.valor_terceros_ansv !== dineroOriginal.valor_terceros_ansv;
+  const maxOriginal = tarifa.antiguedad_max ?? null;
 
   const validateForm = (): string | null => {
+    if (formData.ano_vigencia < 1980 || formData.ano_vigencia > 2050) {
+      return 'El año de vigencia tiene que estar entre 1980 y 2050.';
+    }
+    if (!formData.vigencia_inicio || !formData.vigencia_fin) {
+      return 'Indica el inicio y el fin de la vigencia.';
+    }
+    if (formData.vigencia_fin <= formData.vigencia_inicio) {
+      return 'La fecha fin de vigencia tiene que ser posterior a la fecha de inicio.';
+    }
+    if (formData.antiguedad_max != null && formData.antiguedad_max < formData.antiguedad_min) {
+      return 'La antigüedad máxima no puede ser menor que la mínima.';
+    }
+    if (!dineroCambio) return null;
     if (esPruebasAuditoria) {
       if (formData.valor_rtm !== 0 || sumaTerceros !== 0) {
         return 'Para "Pruebas de Auditoría" el RTM y terceros deben quedar en 0.';
@@ -810,15 +880,53 @@ function ModalEditarTarifa({ tarifa, onClose }: { tarifa: Tarifa; onClose: () =>
       return;
     }
 
+    const payload: Record<string, unknown> = {};
+    if (formData.ano_vigencia !== tarifa.ano_vigencia) payload.ano_vigencia = formData.ano_vigencia;
+    if (formData.vigencia_inicio !== fechaInput(tarifa.vigencia_inicio)) {
+      payload.vigencia_inicio = formData.vigencia_inicio;
+    }
+    if (formData.vigencia_fin !== fechaInput(tarifa.vigencia_fin)) {
+      payload.vigencia_fin = formData.vigencia_fin;
+    }
+    if (formData.antiguedad_min !== (tarifa.antiguedad_min ?? 0)) {
+      payload.antiguedad_min = formData.antiguedad_min;
+    }
+    if (formData.antiguedad_max !== maxOriginal) payload.antiguedad_max = formData.antiguedad_max;
+    if (formData.activa !== tarifa.activa) payload.activa = formData.activa;
+    if (dineroCambio) {
+      payload.valor_rtm = formData.valor_rtm;
+      payload.valor_terceros_runt = formData.valor_terceros_runt;
+      payload.valor_terceros_sicov = formData.valor_terceros_sicov;
+      payload.valor_terceros_bancarizacion = formData.valor_terceros_bancarizacion;
+      payload.valor_terceros_ansv = formData.valor_terceros_ansv;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      onClose();
+      return;
+    }
+
     const cambiosCriticos: string[] = [];
-    if (Number(formData.valor_rtm) !== Number(tarifa.valor_rtm)) {
-      cambiosCriticos.push(`RTM: ${formatCOP(Number(tarifa.valor_rtm))} -> ${formatCOP(formData.valor_rtm)}`);
+    if (payload.ano_vigencia != null) {
+      cambiosCriticos.push(`Año del listado: ${tarifa.ano_vigencia} -> ${formData.ano_vigencia}`);
     }
-    if (Number(sumaTercerosOriginal) !== Number(sumaTerceros)) {
+    if (payload.vigencia_inicio || payload.vigencia_fin) {
+      cambiosCriticos.push(
+        `Vigencia: ${fechaInput(tarifa.vigencia_inicio)} a ${fechaInput(tarifa.vigencia_fin)} -> ${formData.vigencia_inicio} a ${formData.vigencia_fin}`
+      );
+    }
+    if (payload.antiguedad_min != null || 'antiguedad_max' in payload) {
+      const maxTxt = (max: number | null) => (max == null ? '∞' : String(max));
+      cambiosCriticos.push(
+        `Antigüedad: ${tarifa.antiguedad_min ?? 0}-${maxTxt(maxOriginal)} -> ${formData.antiguedad_min}-${maxTxt(formData.antiguedad_max)} años`
+      );
+    }
+    if (dineroCambio) {
+      cambiosCriticos.push(`RTM: ${formatCOP(dineroOriginal.valor_rtm)} -> ${formatCOP(formData.valor_rtm)}`);
       cambiosCriticos.push(`Terceros: ${formatCOP(sumaTercerosOriginal)} -> ${formatCOP(sumaTerceros)}`);
-    }
-    if (Number(totalClienteOriginal) !== Number(totalCliente)) {
-      cambiosCriticos.push(`Total cliente: ${formatCOP(totalClienteOriginal)} -> ${formatCOP(totalCliente)}`);
+      cambiosCriticos.push(
+        `Total cliente: ${formatCOP(dineroOriginal.valor_rtm + sumaTercerosOriginal)} -> ${formatCOP(totalCliente)}`
+      );
     }
     if (formData.activa !== tarifa.activa) {
       cambiosCriticos.push(`Estado: ${tarifa.activa ? 'Activa' : 'Inactiva'} -> ${formData.activa ? 'Activa' : 'Inactiva'}`);
@@ -827,24 +935,17 @@ function ModalEditarTarifa({ tarifa, onClose }: { tarifa: Tarifa; onClose: () =>
     if (cambiosCriticos.length > 0) {
       const resumen = cambiosCriticos.map((item) => `- ${item}`).join('\n');
       const confirmed = window.confirm(
-        `Vas a aplicar cambios críticos en la tarifa:\n\n${resumen}\n\n¿Confirmas guardar estos cambios?`
+        `Vas a aplicar cambios en la tarifa:\n\n${resumen}\n\nLos trámites ya registrados conservan el precio con el que entraron.\n\n¿Confirmas guardar estos cambios?`
       );
       if (!confirmed) return;
     }
 
-    editarMutation.mutate({
-      valor_rtm: formData.valor_rtm,
-      valor_terceros_runt: formData.valor_terceros_runt,
-      valor_terceros_sicov: formData.valor_terceros_sicov,
-      valor_terceros_bancarizacion: formData.valor_terceros_bancarizacion,
-      valor_terceros_ansv: formData.valor_terceros_ansv,
-      activa: formData.activa,
-    });
+    editarMutation.mutate(payload);
   };
 
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="modal-panel max-w-xl w-full">
+      <div className="modal-panel max-w-2xl w-full">
         <div className="p-6">
           <div className="modal-header-sticky -mx-6 px-6 pt-1 pb-4 flex justify-between items-start mb-6 border-b border-slate-200">
             <div>
@@ -853,7 +954,7 @@ function ModalEditarTarifa({ tarifa, onClose }: { tarifa: Tarifa; onClose: () =>
                 Editar Tarifa
               </h3>
               <p className="text-sm text-slate-600 mt-1">
-                {tarifa.antiguedad_min} - {tarifa.antiguedad_max || '∞'} años ({tarifa.ano_vigencia})
+                {tarifa.antiguedad_min} - {tarifa.antiguedad_max ?? '∞'} años ({tarifa.ano_vigencia})
               </p>
             </div>
             <button onClick={onClose} className="modal-close-btn inline-flex items-center justify-center text-2xl">
@@ -873,20 +974,145 @@ function ModalEditarTarifa({ tarifa, onClose }: { tarifa: Tarifa; onClose: () =>
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-sm font-bold text-gray-900 mb-2 flex items-center gap-2">
+                <Calendar className="w-4 h-4" />
+                Año del listado
+              </label>
+              <input
+                type="number"
+                value={formData.ano_vigencia}
+                onWheel={preventNumberWheelChange}
+                onChange={(e) => {
+                  setFormError('');
+                  const ano = parsePositiveInt(e.target.value);
+                  const anoListo = e.target.value.trim().length === 4 && ano >= 1980 && ano <= 2050;
+                  setFormData((prev) => {
+                    const moverFechas = anoListo && esAnioCalendario(prev.vigencia_inicio, prev.vigencia_fin);
+                    return {
+                      ...prev,
+                      ano_vigencia: ano,
+                      ...(moverFechas
+                        ? { vigencia_inicio: `${ano}-01-01`, vigencia_fin: `${ano}-12-31` }
+                        : {}),
+                    };
+                  });
+                }}
+                className="input-corporate"
+                min={1980}
+                max={2050}
+                required
+              />
+              <p className="text-xs text-slate-500 mt-1">
+                El año ordena esta lista. Si la vigencia es el año completo, las fechas se corren con él. Si el rango abarca varios años, las fechas se quedan.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-bold text-gray-900 mb-2">Inicio vigencia</label>
+                <input
+                  type="date"
+                  value={formData.vigencia_inicio}
+                  onChange={(e) => {
+                    setFormError('');
+                    setFormData({ ...formData, vigencia_inicio: e.target.value });
+                  }}
+                  className="input-corporate"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-gray-900 mb-2">Fin vigencia</label>
+                <input
+                  type="date"
+                  value={formData.vigencia_fin}
+                  onChange={(e) => {
+                    setFormError('');
+                    setFormData({ ...formData, vigencia_fin: e.target.value });
+                  }}
+                  className="input-corporate"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-bold text-gray-900 mb-2">Antigüedad mínima (años)</label>
+                <input
+                  type="number"
+                  value={formData.antiguedad_min}
+                  onWheel={preventNumberWheelChange}
+                  onChange={(e) => {
+                    setFormError('');
+                    const nuevoMin = parsePositiveInt(e.target.value);
+                    setFormData((prev) => ({
+                      ...prev,
+                      antiguedad_min: nuevoMin,
+                      antiguedad_max:
+                        prev.antiguedad_max != null && prev.antiguedad_max < nuevoMin
+                          ? nuevoMin
+                          : prev.antiguedad_max,
+                    }));
+                  }}
+                  className="input-corporate"
+                  min={0}
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-bold text-gray-900 mb-2">Antigüedad máxima (años)</label>
+                <input
+                  type="number"
+                  value={formData.antiguedad_max ?? ''}
+                  onWheel={preventNumberWheelChange}
+                  onChange={(e) => {
+                    setFormError('');
+                    const raw = e.target.value.trim();
+                    setFormData({
+                      ...formData,
+                      antiguedad_max: raw === '' ? null : parsePositiveInt(raw),
+                    });
+                  }}
+                  className="input-corporate"
+                  min={formData.antiguedad_min}
+                  placeholder="Sin tope"
+                  disabled={formData.antiguedad_max == null}
+                />
+                <label className="mt-2 flex items-center gap-2 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={formData.antiguedad_max == null}
+                    onChange={(e) => {
+                      setFormError('');
+                      setFormData({
+                        ...formData,
+                        antiguedad_max: e.target.checked ? null : Math.max(formData.antiguedad_min, 5),
+                      });
+                    }}
+                    className="w-4 h-4"
+                  />
+                  Sin tope (en adelante)
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-bold text-gray-900 mb-2 flex items-center gap-2">
                 <DollarSign className="w-4 h-4" />
                 Valor RTM
               </label>
               <input
                 type="number"
-                value={formData.valor_rtm}
+                value={formData.valor_rtm === 0 ? '' : formData.valor_rtm}
                 onWheel={preventNumberWheelChange}
-                  onChange={(e) => {
-                    setFormError('');
-                    setFormData({ ...formData, valor_rtm: parsePositiveInt(e.target.value) });
-                  }}
+                onChange={(e) => {
+                  setFormError('');
+                  setFormData({ ...formData, valor_rtm: parseTerceroInput(e.target.value) });
+                }}
                 className="input-corporate"
                 step="any"
-                required
+                min={0}
+                placeholder="0"
               />
             </div>
 
@@ -939,6 +1165,12 @@ function ModalEditarTarifa({ tarifa, onClose }: { tarifa: Tarifa; onClose: () =>
                 <CheckCircle2 className="w-3 h-3" />
                 RTM + terceros. Precio que verá el cliente.
               </p>
+              {Math.abs(dineroOriginal.valor_rtm + sumaTercerosOriginal - moneyNumber(tarifa.valor_total)) > 1 && !dineroCambio && (
+                <p className="text-xs text-amber-800 mt-2">
+                  El desglose no suma el total guardado ({formatCOP(tarifa.valor_total)}).
+                  Si solo desactivas o cambias el año, ese total no se toca.
+                </p>
+              )}
             </div>
 
             <div>
@@ -1023,7 +1255,7 @@ function ComisionesSOAT({
       showToast(
         'error',
         'Error al eliminar comisión',
-        error?.response?.data?.detail || 'No fue posible eliminar la comisión SOAT.'
+        apiErrorText(error, 'No fue posible eliminar la comisión SOAT.')
       );
     },
   });
@@ -1201,8 +1433,10 @@ function ModalEditarComisionSOAT({
       showToast(
         'error',
         esNuevo ? 'Error al crear comisión' : 'Error al actualizar comisión',
-        error?.response?.data?.detail ||
+        apiErrorText(
+          error,
           `No fue posible ${esNuevo ? 'crear' : 'actualizar'} la comisión. Intenta nuevamente.`
+        )
       );
     },
   });

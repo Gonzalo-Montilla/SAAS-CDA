@@ -3,10 +3,10 @@
  * `formatCurrency`: solo dígitos y separadores; `formatCOP`: con prefijo $.
  * No depende del locale del sistema (evita inconsistencias entre equipos).
  */
-export function formatCurrency(value: number | string): string {
-  const num = typeof value === 'string' ? parseFloat(value) : value;
-  
-  if (isNaN(num)) return '0';
+export function formatCurrency(value: number | string | null | undefined): string {
+  const num = typeof value === 'string' ? parseFloat(value) : typeof value === 'number' ? value : Number.NaN;
+
+  if (!Number.isFinite(num)) return '0';
   
   // Convertir a string y separar parte entera de decimal
   const parts = num.toFixed(0).split('.');
