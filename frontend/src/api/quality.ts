@@ -33,7 +33,7 @@ export interface RTMReminderUpdatePayload {
 export interface MarkCertificateDeliveredResponse {
   success: boolean;
   vehiculo_id: string;
-  resultado: 'aprobado' | 'rechazado';
+  resultado: 'aprobado' | 'rechazado' | 'informe';
   certificado_entregado_at?: string | null;
   certificado_entregado_por?: string | null;
   observacion?: string | null;
@@ -41,7 +41,7 @@ export interface MarkCertificateDeliveredResponse {
 }
 
 export interface MarkCertificateDeliveredPayload {
-  resultado: 'aprobado' | 'rechazado';
+  resultado: 'aprobado' | 'rechazado' | 'informe';
   observacion?: string;
 }
 

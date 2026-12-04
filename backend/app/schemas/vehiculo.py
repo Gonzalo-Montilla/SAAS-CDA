@@ -84,6 +84,8 @@ class VehiculoRegistro(BaseModel):
     """Registro de vehículo por recepción"""
     placa: str = Field(min_length=5, max_length=10)
     tipo_vehiculo: str = Field(default="moto")
+    # rtm (revisión) o peritaje. La clase del vehículo va en tipo_vehiculo.
+    servicio: str = Field(default="rtm")
     marca: Optional[str] = None
     modelo: Optional[str] = None
     ano_modelo: int = Field(ge=1950, le=2030)
@@ -243,6 +245,7 @@ class VehiculoResponse(BaseModel):
     id: UUID
     placa: str
     tipo_vehiculo: str
+    servicio: str = "rtm"
     marca: Optional[str]
     modelo: Optional[str]
     ano_modelo: int
@@ -320,6 +323,7 @@ class VehiculoCobradoHoyResponse(BaseModel):
     id: UUID
     placa: str
     tipo_vehiculo: str
+    servicio: str = "rtm"
     cliente_nombre: str
     cliente_documento: str
     cliente_telefono: Optional[str] = None
@@ -349,6 +353,7 @@ class VehiculoPendienteCajaResponse(BaseModel):
     id: UUID
     placa: str
     tipo_vehiculo: str
+    servicio: str = "rtm"
     marca: Optional[str] = None
     modelo: Optional[str] = None
     ano_modelo: int

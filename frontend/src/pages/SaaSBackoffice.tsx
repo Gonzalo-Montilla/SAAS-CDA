@@ -257,6 +257,7 @@ export default function SaaSBackoffice() {
   const [tenantCoreSarlaftEnabled, setTenantCoreSarlaftEnabled] = useState(false);
   const [tenantCoreMotocarroEnabled, setTenantCoreMotocarroEnabled] = useState(false);
   const [tenantCorePreventivaSinFactus, setTenantCorePreventivaSinFactus] = useState(false);
+  const [tenantCorePeritajeEnabled, setTenantCorePeritajeEnabled] = useState(false);
   const [tenantCoreSarlaftMode, setTenantCoreSarlaftMode] = useState<'manual' | 'api'>('manual');
   /** Vacío = default global; "0" = ilimitado; número = MB custom */
   const [tenantCoreDocumentosQuotaMb, setTenantCoreDocumentosQuotaMb] = useState('');
@@ -732,6 +733,7 @@ export default function SaaSBackoffice() {
     setTenantCoreSarlaftEnabled(Boolean(profile.sarlaft_enabled));
     setTenantCoreMotocarroEnabled(Boolean(profile.motocarro_enabled));
     setTenantCorePreventivaSinFactus(Boolean(profile.preventiva_sin_factus));
+    setTenantCorePeritajeEnabled(Boolean(profile.peritaje_enabled));
     setTenantCoreSarlaftMode((profile.sarlaft_mode === 'api' ? 'api' : 'manual') as 'manual' | 'api');
     setTenantCoreDocumentosQuotaMb(
       profile.documentos_quota_mb === null || profile.documentos_quota_mb === undefined
@@ -845,6 +847,7 @@ export default function SaaSBackoffice() {
         sarlaft_enabled: tenantCoreSarlaftEnabled,
         motocarro_enabled: tenantCoreMotocarroEnabled,
         preventiva_sin_factus: tenantCorePreventivaSinFactus,
+        peritaje_enabled: tenantCorePeritajeEnabled,
         sarlaft_mode: tenantCoreSarlaftMode,
       });
     },
@@ -4475,6 +4478,30 @@ export default function SaaSBackoffice() {
                                     />
                                   </button>
                                 </label>
+                                <label className="md:col-span-2 flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2">
+                                  <div>
+                                    <p className="text-sm font-semibold text-slate-800">Peritaje</p>
+                                    <p className="text-xs text-slate-500">
+                                      Si está encendido, Recepción puede registrar peritaje. El CDA no lo enciende.
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={tenantCorePeritajeEnabled}
+                                    onClick={() => tenantCoreEditMode && setTenantCorePeritajeEnabled((prev) => !prev)}
+                                    disabled={!tenantCoreEditMode}
+                                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                                      tenantCorePeritajeEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                                    } ${tenantCoreEditMode ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`}
+                                  >
+                                    <span
+                                      className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${
+                                        tenantCorePeritajeEnabled ? 'translate-x-5' : 'translate-x-1'
+                                      }`}
+                                    />
+                                  </button>
+                                </label>
                                 <label className="md:col-span-2 flex flex-col gap-1">
                                   <span className="text-xs font-medium uppercase tracking-wide text-slate-500">Modo SARLAFT</span>
                                   <select
@@ -4523,6 +4550,7 @@ export default function SaaSBackoffice() {
                                           setTenantCoreSarlaftEnabled(Boolean(profile.sarlaft_enabled));
                                           setTenantCoreMotocarroEnabled(Boolean(profile.motocarro_enabled));
                                           setTenantCorePreventivaSinFactus(Boolean(profile.preventiva_sin_factus));
+                                          setTenantCorePeritajeEnabled(Boolean(profile.peritaje_enabled));
                                           setTenantCoreSarlaftMode((profile.sarlaft_mode === 'api' ? 'api' : 'manual') as 'manual' | 'api');
                                         }
                                         setTenantCoreError('');
@@ -4628,6 +4656,18 @@ export default function SaaSBackoffice() {
                                     }`}
                                   >
                                     {tenantProfileQuery.data.preventiva_sin_factus ? 'Sin factura DIAN' : 'Factura DIAN'}
+                                  </span>
+                                </div>
+                                <div className="space-y-1.5">
+                                  <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">Peritaje</p>
+                                  <span
+                                    className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                      tenantProfileQuery.data.peritaje_enabled
+                                        ? 'border border-sky-200 bg-sky-50 text-sky-800'
+                                        : 'border border-slate-200 bg-slate-50 text-slate-600'
+                                    }`}
+                                  >
+                                    {tenantProfileQuery.data.peritaje_enabled ? 'Encendido' : 'Apagado'}
                                   </span>
                                 </div>
                                 <div className="space-y-1">

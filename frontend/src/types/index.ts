@@ -83,6 +83,8 @@ export interface Usuario {
   tenant_motocarro_enabled?: boolean;
   /** Solo lectura: CDASoft cobra preventiva sin Factus/DIAN. El CDA no lo configura. */
   tenant_preventiva_sin_factus?: boolean;
+  /** Solo lectura: CDASoft enciende el peritaje. El CDA no lo configura. */
+  tenant_peritaje_enabled?: boolean;
   /** Banco o nombre de la cuenta principal del CDA (transferencias y recaudo). */
   tenant_cuenta_principal_nombre?: string | null;
 }
@@ -125,6 +127,7 @@ export interface SaaSTenantSummary {
   sarlaft_enabled: boolean;
   motocarro_enabled?: boolean;
   preventiva_sin_factus?: boolean;
+  peritaje_enabled?: boolean;
   sarlaft_mode: 'manual' | 'api' | string;
   /** null = default global; 0 = ilimitado; >0 = MB de este CDA */
   documentos_quota_mb?: number | null;
@@ -794,6 +797,7 @@ export interface QualityInviteItem {
   sucursal_nombre?: string | null;
   placa: string;
   tipo_vehiculo: string;
+  servicio?: 'rtm' | 'peritaje' | string | null;
   status: 'pending' | 'sent' | 'responded' | 'expired' | 'failed' | 'no_email';
   scheduled_send_at: string;
   sent_at?: string | null;
@@ -803,7 +807,7 @@ export interface QualityInviteItem {
   comentario?: string | null;
   certificado_entregado_at?: string | null;
   certificado_entregado_por?: string | null;
-  revision_cierre_resultado?: 'aprobado' | 'rechazado' | null;
+  revision_cierre_resultado?: 'aprobado' | 'rechazado' | 'informe' | null;
   revision_cierre_observacion?: string | null;
   revision_cierre_at?: string | null;
   correccion_cierre_disponible?: boolean;
@@ -896,6 +900,7 @@ export interface AppointmentItem {
   cliente_celular?: string | null;
   placa: string;
   tipo_vehiculo: string;
+  servicio?: 'rtm' | 'peritaje' | string | null;
   scheduled_at: string;
   status: 'scheduled' | 'confirmed' | 'checked_in' | 'cancelled' | 'no_show';
   source: string;
@@ -988,6 +993,7 @@ export interface Vehiculo {
   id: string;
   placa: string;
   tipo_vehiculo: string;
+  servicio?: 'rtm' | 'peritaje' | string | null;
   marca?: string;
   modelo?: string;
   ano_modelo: number;
@@ -1011,7 +1017,7 @@ export interface Vehiculo {
   registrado_indra: boolean;
   fecha_pago?: string;
   estado: 'registrado' | 'pagado' | 'en_pista' | 'aprobado' | 'rechazado' | 'completado';
-  revision_cierre_resultado?: 'aprobado' | 'rechazado' | null;
+  revision_cierre_resultado?: 'aprobado' | 'rechazado' | 'informe' | null;
   revision_cierre_observacion?: string | null;
   revision_cierre_at?: string | null;
   reinspeccion_origen_id?: string | null;
@@ -1048,6 +1054,7 @@ export interface Vehiculo {
 export interface VehiculoRegistro {
   placa: string;
   tipo_vehiculo: string;
+  servicio?: 'rtm' | 'peritaje';
   marca?: string;
   modelo?: string;
   ano_modelo: number;

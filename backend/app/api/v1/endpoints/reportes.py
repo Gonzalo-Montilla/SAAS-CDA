@@ -208,6 +208,8 @@ def _obtener_tarifa_referencia_para_vehiculo(
 ) -> Tarifa | None:
     if (vehiculo.tipo_vehiculo or "").strip().lower() == "preventiva":
         return None
+    if (getattr(vehiculo, "servicio", None) or "").strip().lower() == "peritaje":
+        return None
     fecha_ref = (vehiculo.fecha_pago or vehiculo.fecha_registro or datetime.utcnow()).date()
     ano_ref = (vehiculo.fecha_pago or vehiculo.fecha_registro or datetime.utcnow()).year
     return resolver_tarifa_vigente(
@@ -243,6 +245,8 @@ def _calcular_iva_causado_vehiculo(
 
     if (vehiculo.tipo_vehiculo or "").strip().lower() == "preventiva":
         return (Decimal("0"), Decimal("0"), monto_servicio, "preventiva")
+    if (getattr(vehiculo, "servicio", None) or "").strip().lower() == "peritaje":
+        return (Decimal("0"), Decimal("0"), monto_servicio, "peritaje")
 
     tarifa = _obtener_tarifa_referencia_para_vehiculo(db, vehiculo=vehiculo)
     if tarifa is not None:
@@ -816,6 +820,7 @@ def obtener_movimientos_detallados(
                 load_only(
                     VehiculoProceso.id,
                     VehiculoProceso.numero_factura_dian,
+                    VehiculoProceso.servicio,
                 )
             )
             .filter(VehiculoProceso.id.in_(vids))
@@ -1004,6 +1009,13 @@ def obtener_movimientos_detallados(
         ds_row_caja = ds_map.get(("caja", mov.id))
         fe_v = fe_by_vid.get(vid) if vid else None
         corr_v = corr_by_vid.get(vid) if vid else None
+        es_mov_peritaje = (
+            (getattr(mov.tipo, "value", mov.tipo) or "") == "rtm"
+            and (getattr(vmap.get(vid), "servicio", None) or "").strip().lower() == "peritaje"
+        )
+        concepto_mov = mov.concepto or ""
+        if es_mov_peritaje and concepto_mov.upper().startswith("RTM "):
+            concepto_mov = "Peritaje " + concepto_mov[4:]
         lista_caja.append({
             "id": str(mov.id),
             "hora": _format_hms_report_tz(mov.created_at),
@@ -1012,8 +1024,8 @@ def obtener_movimientos_detallados(
             "sede": sede_nombre,
             "turno": turno,
             "tipo_movimiento": tipo_mov,
-            "concepto": mov.concepto,
-            "categoria": mov.tipo.value,  # rtm, comision_soat, gasto, etc.
+            "concepto": concepto_mov,
+            "categoria": "peritaje" if es_mov_peritaje else mov.tipo.value,
             "monto": float(abs(mov.monto)),
             "es_ingreso": mov.monto > 0,
             "metodo_pago": mov.metodo_pago or "N/A",
@@ -1662,6 +1674,7 @@ def obtener_tramites_detallados(
                 VehiculoProceso.sucursal_id,
                 VehiculoProceso.placa,
                 VehiculoProceso.tipo_vehiculo,
+                VehiculoProceso.servicio,
                 VehiculoProceso.cliente_nombre,
                 VehiculoProceso.cliente_documento,
                 VehiculoProceso.valor_rtm,
@@ -1736,6 +1749,7 @@ def obtener_tramites_detallados(
                 "hora_registro": _format_hms_report_tz(veh.fecha_registro),
                 "placa": veh.placa,
                 "tipo_vehiculo": veh.tipo_vehiculo,
+                "servicio": (getattr(veh, "servicio", None) or "rtm"),
                 "cliente": veh.cliente_nombre,
                 "documento": veh.cliente_documento,
                 "valor_rtm": float(veh.valor_rtm),
@@ -4981,6 +4995,7 @@ def listar_facturacion_contingencia(
                 VehiculoProceso.fecha_pago >= desde_dt,
                 _no_reinspeccion_exenta_clause(),
                 _no_pruebas_auditoria_clause(),
+                or_(VehiculoProceso.servicio.is_(None), func.lower(VehiculoProceso.servicio) != "peritaje"),
             ),
             FacturaElectronica.id.is_(None),
         )
@@ -5057,6 +5072,11 @@ def emitir_factura_contingencia(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Este tipo de cobro no requiere factura electrónica de contingencia.",
         )
+    if (getattr(vehiculo, "servicio", None) or "").strip().lower() == "peritaje":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El peritaje no se factura a la DIAN.",
+        )
 
     factura_existente = (
         db.query(FacturaElectronica)
@@ -5102,6 +5122,11 @@ def emitir_factura_contingencia(
         )
 
     try:
+        if (getattr(vehiculo, "servicio", None) or "").strip().lower() == "peritaje":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El peritaje no se factura a la DIAN. El cobro queda con número interno.",
+            )
         validar_datos_cliente_para_factus(vehiculo)
         tarifa_emit = None
         if (vehiculo.tipo_vehiculo or "").strip().lower() != "preventiva":
@@ -5195,6 +5220,11 @@ def marcar_factura_contingencia_regularizada(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="El cobro no está en estado pagado válido.",
+        )
+    if (getattr(vehiculo, "servicio", None) or "").strip().lower() == "peritaje":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El peritaje no se factura a la DIAN.",
         )
 
     factura_existente = (

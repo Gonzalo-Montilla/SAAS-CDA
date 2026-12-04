@@ -540,6 +540,7 @@ def _build_vehiculo_pendiente_caja_response(
         id=vehiculo.id,
         placa=vehiculo.placa,
         tipo_vehiculo=vehiculo.tipo_vehiculo,
+        servicio=(getattr(vehiculo, "servicio", None) or "rtm"),
         marca=vehiculo.marca,
         modelo=vehiculo.modelo,
         ano_modelo=vehiculo.ano_modelo,
@@ -591,6 +592,7 @@ def _build_vehiculo_pendiente_caja_from_row(row: Any) -> VehiculoPendienteCajaRe
         id=row.id,
         placa=row.placa,
         tipo_vehiculo=row.tipo_vehiculo,
+        servicio=(getattr(row, "servicio", None) or "rtm"),
         marca=row.marca,
         modelo=row.modelo,
         ano_modelo=ano,
@@ -641,6 +643,7 @@ def _build_vehiculo_cobrado_hoy_response(
         id=vehiculo.id,
         placa=vehiculo.placa,
         tipo_vehiculo=vehiculo.tipo_vehiculo,
+        servicio=(getattr(vehiculo, "servicio", None) or "rtm"),
         cliente_nombre=vehiculo.cliente_nombre,
         cliente_documento=vehiculo.cliente_documento,
         cliente_telefono=vehiculo.cliente_telefono,
@@ -1802,6 +1805,23 @@ def _build_reinspeccion_context_for_origen(
         return dt.astimezone(timezone.utc).replace(tzinfo=None)
 
     tipo_origen = getattr(origen, "tipo_vehiculo", None)
+    if _es_peritaje(getattr(origen, "servicio", None)):
+        base_at = getattr(origen, "fecha_registro", None)
+        naive_base = (
+            _to_naive_utc(base_at)
+            if isinstance(base_at, datetime)
+            else datetime.now(timezone.utc).replace(tzinfo=None)
+        )
+        return {
+            "elegible": False,
+            "motivo": "El peritaje no abre reinspección ni consume el año de la RTM.",
+            "origen": origen,
+            "primer_intento_at": naive_base,
+            "ultimo_intento_at": naive_base,
+            "intentos_usados": 1,
+            "intentos_restantes": REINSPECCION_MAX_INTENTOS - 1,
+            "vence_at": naive_base + timedelta(days=REINSPECCION_VENTANA_DIAS),
+        }
     if ciclo_preventiva:
         if not _es_servicio_preventiva(tipo_origen):
             base_at = getattr(origen, "fecha_registro", None)
@@ -1914,6 +1934,8 @@ def _preview_reinspeccion_elegible_por_placa(
     historial = q.order_by(VehiculoProceso.fecha_registro.desc()).all()
     latest: Optional[VehiculoProceso] = None
     for row in historial:
+        if _es_peritaje(getattr(row, "servicio", None)):
+            continue
         if _es_servicio_obligatorio(getattr(row, "tipo_vehiculo", None)):
             latest = row
             break
@@ -2059,17 +2081,32 @@ def _es_servicio_preventiva(tipo_vehiculo: Optional[str]) -> bool:
     return (tipo_vehiculo or "").strip().lower() == "preventiva"
 
 
+def _es_peritaje(servicio: Optional[str]) -> bool:
+    return (servicio or "").strip().lower() == "peritaje"
+
+
+def _normalizar_servicio(servicio: Optional[str]) -> str:
+    valor = (servicio or "rtm").strip().lower()
+    if valor not in ("rtm", "peritaje"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El servicio debe ser revisión (rtm) o peritaje.",
+        )
+    return valor
+
+
 def _debe_bloquear_duplicidad_en_proceso(
     existente: Optional[VehiculoProceso],
     *,
     tipo_vehiculo_nuevo: Optional[str],
+    servicio_nuevo: Optional[str] = None,
 ) -> bool:
     """
     Regla operativa:
-    - Siempre bloquear si ya hay REGISTRADO para la placa (trámite activo en recepción).
-    - En PAGADO, permitir combinaciones que involucren PREVENTIVA
-      (preventiva<->preventiva, preventiva->obligatoria, obligatoria->preventiva).
-    - Mantener bloqueo para PAGADO no-preventiva contra nuevo no-preventiva.
+    - Siempre bloquear si ya hay REGISTRADO para la placa (un trámite abierto a la vez).
+    - En PAGADO, permitir preventiva o peritaje junto con otra revisión:
+      se hacen uno después del otro, nunca los dos abiertos.
+    - Mantener bloqueo para dos RTM pagadas del mismo día.
     """
     if existente is None:
         return False
@@ -2078,6 +2115,8 @@ def _debe_bloquear_duplicidad_en_proceso(
     if existente.estado != EstadoVehiculo.PAGADO:
         return False
     if _es_servicio_preventiva(existente.tipo_vehiculo) or _es_servicio_preventiva(tipo_vehiculo_nuevo):
+        return False
+    if _es_peritaje(getattr(existente, "servicio", None)) or _es_peritaje(servicio_nuevo):
         return False
     return True
 
@@ -2112,6 +2151,8 @@ def _obtener_ultimo_servicio_obligatorio_por_placa(
         q = q.filter(VehiculoProceso.id != excluir_vehiculo_id)
     historial = q.order_by(VehiculoProceso.fecha_registro.desc()).all()
     for row in historial:
+        if _es_peritaje(getattr(row, "servicio", None)):
+            continue
         if _es_servicio_obligatorio(getattr(row, "tipo_vehiculo", None)):
             return row
     return None
@@ -2913,7 +2954,9 @@ def _calcular_snapshot_iva_servicio(
     if monto_servicio <= 0:
         return (Decimal("0.00"), Decimal("0.00"), Decimal("0.00"))
 
-    if (vehiculo.tipo_vehiculo or "").strip().lower() == "preventiva":
+    if (vehiculo.tipo_vehiculo or "").strip().lower() == "preventiva" or _es_peritaje(
+        getattr(vehiculo, "servicio", None)
+    ):
         return (Decimal("0.00"), Decimal("0.00"), monto_servicio.quantize(Decimal("0.01")))
 
     tarifa_base = tarifa_referencia
@@ -3031,6 +3074,25 @@ def registrar_vehiculo(
     """
     tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
     exigir_motocarro_habilitado(tenant, vehiculo_data.tipo_vehiculo)
+    servicio_nuevo = _normalizar_servicio(getattr(vehiculo_data, "servicio", None))
+    es_peritaje_nuevo = _es_peritaje(servicio_nuevo)
+    if es_peritaje_nuevo:
+        if not bool(getattr(tenant, "peritaje_enabled", False)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Este CDA no tiene el peritaje habilitado.",
+            )
+        tipo_peritaje = (vehiculo_data.tipo_vehiculo or "").strip().lower()
+        if tipo_peritaje in ("", "preventiva", "pruebas_auditoria"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El peritaje necesita la clase del vehículo (moto, liviano o pesado).",
+            )
+        if vehiculo_data.es_reingreso_rechazo_inicial:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El peritaje no se registra como reingreso. Es un trámite aparte y se cobra.",
+            )
     # Validar que no exista vehículo con la misma placa en proceso
     placa_upper = (vehiculo_data.placa or "").strip().upper()
     vehiculo_existente = db.query(VehiculoProceso).filter(
@@ -3045,14 +3107,20 @@ def registrar_vehiculo(
     if _debe_bloquear_duplicidad_en_proceso(
         vehiculo_existente,
         tipo_vehiculo_nuevo=vehiculo_data.tipo_vehiculo,
+        servicio_nuevo=servicio_nuevo,
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Ya existe un vehículo con placa {placa_upper} en estado {vehiculo_existente.estado}"
+            detail=(
+                f"Ya existe un vehículo con placa {placa_upper} en estado {vehiculo_existente.estado}. "
+                "Termina ese trámite antes de abrir otro el mismo día."
+            ),
         )
 
     es_reingreso = bool(vehiculo_data.es_reingreso_rechazo_inicial)
-    es_servicio_obligatorio_nuevo = _es_servicio_obligatorio(vehiculo_data.tipo_vehiculo)
+    es_servicio_obligatorio_nuevo = (
+        _es_servicio_obligatorio(vehiculo_data.tipo_vehiculo) and not es_peritaje_nuevo
+    )
     es_preventiva_nueva = _es_servicio_preventiva(vehiculo_data.tipo_vehiculo)
     if es_reingreso and not es_servicio_obligatorio_nuevo and not es_preventiva_nueva:
         raise HTTPException(
@@ -3102,7 +3170,7 @@ def registrar_vehiculo(
     else:
         # Reinspección RTM solo si hay obligatoria rechazada elegible.
         # No usar el último trámite a ciegas: una preventiva rechazada no abre este flujo.
-        if _es_servicio_obligatorio(vehiculo_data.tipo_vehiculo):
+        if es_servicio_obligatorio_nuevo:
             preview_ctx = _preview_reinspeccion_elegible_por_placa(
                 db,
                 tenant_id=current_user.tenant_id,
@@ -3163,6 +3231,21 @@ def registrar_vehiculo(
         comision_soat = Decimal(0)
         total_cobrado = Decimal(0)
         tiene_soat_final = False
+    elif es_peritaje_nuevo:
+        valor_rtm = Decimal(0)
+        comision_soat = Decimal(0)
+        total_cobrado = Decimal(0)
+        if vehiculo_data.tiene_soat:
+            tipo_comision = mapear_tipo_vehiculo_a_comision(vehiculo_data.tipo_vehiculo)
+            comision = resolver_comision_soat(
+                db,
+                tenant_id=current_user.tenant_id,
+                tipo_vehiculo=tipo_comision,
+                sucursal_id=active_sucursal_id,
+            )
+            if comision:
+                comision_soat = comision.valor_comision
+                total_cobrado = comision_soat
     # Si es PREVENTIVA, no calcular tarifa (se define en Caja)
     elif vehiculo_data.tipo_vehiculo == "preventiva":
         # PREVENTIVA: valor se define manualmente en Caja
@@ -3219,6 +3302,7 @@ def registrar_vehiculo(
         sucursal_id=active_sucursal_id,
         placa=placa_upper,
         tipo_vehiculo=vehiculo_data.tipo_vehiculo,
+        servicio=servicio_nuevo,
         marca=vehiculo_data.marca,
         modelo=vehiculo_data.modelo,
         ano_modelo=vehiculo_data.ano_modelo,
@@ -3358,6 +3442,23 @@ def editar_vehiculo(
         )
 
     tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
+    servicio_edit = _normalizar_servicio(
+        getattr(vehiculo_data, "servicio", None) or getattr(vehiculo, "servicio", None)
+    )
+    es_peritaje_edit = _es_peritaje(servicio_edit)
+    era_peritaje = _es_peritaje(getattr(vehiculo, "servicio", None))
+    if es_peritaje_edit and not era_peritaje and not bool(getattr(tenant, "peritaje_enabled", False)):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Este CDA no tiene el peritaje habilitado.",
+        )
+    if es_peritaje_edit:
+        tipo_peritaje = (vehiculo_data.tipo_vehiculo or "").strip().lower()
+        if tipo_peritaje in ("", "preventiva", "pruebas_auditoria"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El peritaje necesita la clase del vehículo (moto, liviano o pesado).",
+            )
     tipo_nuevo = (vehiculo_data.tipo_vehiculo or vehiculo.tipo_vehiculo)
     if (tipo_nuevo or "").strip().lower() != (vehiculo.tipo_vehiculo or "").strip().lower():
         exigir_motocarro_habilitado(tenant, tipo_nuevo)
@@ -3378,6 +3479,7 @@ def editar_vehiculo(
         if _debe_bloquear_duplicidad_en_proceso(
             vehiculo_existente,
             tipo_vehiculo_nuevo=vehiculo_data.tipo_vehiculo,
+            servicio_nuevo=getattr(vehiculo_data, "servicio", None),
         ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -3387,7 +3489,11 @@ def editar_vehiculo(
     # Reinspección: si la placa (nueva o igual) es elegible, forzar $0 (caso TDW965→TDW966).
     # Si ya era exenta y no cambió de placa, conservar $0 (caso MWQ631).
     preview_reinspeccion = None
-    if not _es_prueba_auditoria(vehiculo_data.tipo_vehiculo) and vehiculo_data.tipo_vehiculo != "preventiva":
+    if (
+        not _es_prueba_auditoria(vehiculo_data.tipo_vehiculo)
+        and vehiculo_data.tipo_vehiculo != "preventiva"
+        and not es_peritaje_edit
+    ):
         preview_reinspeccion = _preview_reinspeccion_elegible_por_placa(
             db,
             tenant_id=current_user.tenant_id,
@@ -3397,8 +3503,8 @@ def editar_vehiculo(
     placa_cambio = placa_upper != (vehiculo.placa or "").strip().upper()
     ya_exenta = bool(getattr(vehiculo, "reinspeccion_exenta", False))
     preview_elegible = bool(preview_reinspeccion and preview_reinspeccion.get("elegible"))
-    es_nuevo_obligatorio = _es_servicio_obligatorio(vehiculo_data.tipo_vehiculo)
-    ya_era_obligatorio = _es_servicio_obligatorio(getattr(vehiculo, "tipo_vehiculo", None))
+    es_nuevo_obligatorio = _es_servicio_obligatorio(vehiculo_data.tipo_vehiculo) and not es_peritaje_edit
+    ya_era_obligatorio = _es_servicio_obligatorio(getattr(vehiculo, "tipo_vehiculo", None)) and not era_peritaje
     # Conservar $0 solo si el trámite ya era anual exenta (MWQ631). No vale preventiva→anual.
     conservar_exenta = ya_exenta and not placa_cambio and ya_era_obligatorio and es_nuevo_obligatorio
     # Misma regla que al registrar: editar preventiva→anual no puede saltarse el candado de 365 días.
@@ -3473,7 +3579,6 @@ def editar_vehiculo(
 
         # SOAT puede aplicar o no en preventiva (no en reingreso $0)
         if vehiculo_data.tiene_soat and not bool(getattr(vehiculo, "reinspeccion_exenta", False)):
-            hoy = date.today()
             comision = resolver_comision_soat(
                 db,
                 tenant_id=current_user.tenant_id,
@@ -3481,6 +3586,23 @@ def editar_vehiculo(
                 sucursal_id=active_sucursal_id,
             )
             
+            if comision:
+                comision_soat = comision.valor_comision
+                total_cobrado = comision_soat
+    elif es_peritaje_edit:
+        if ya_exenta:
+            _limpiar_vinculo_reinspeccion(vehiculo)
+        valor_rtm = Decimal(0)
+        comision_soat = Decimal(0)
+        total_cobrado = Decimal(0)
+        if vehiculo_data.tiene_soat:
+            tipo_comision = mapear_tipo_vehiculo_a_comision(vehiculo_data.tipo_vehiculo)
+            comision = resolver_comision_soat(
+                db,
+                tenant_id=current_user.tenant_id,
+                tipo_vehiculo=tipo_comision,
+                sucursal_id=active_sucursal_id,
+            )
             if comision:
                 comision_soat = comision.valor_comision
                 total_cobrado = comision_soat
@@ -3519,6 +3641,7 @@ def editar_vehiculo(
     # Actualizar vehículo
     vehiculo.placa = placa_upper
     vehiculo.tipo_vehiculo = vehiculo_data.tipo_vehiculo
+    vehiculo.servicio = servicio_edit
     vehiculo.marca = vehiculo_data.marca
     vehiculo.modelo = vehiculo_data.modelo
     vehiculo.ano_modelo = vehiculo_data.ano_modelo
@@ -3573,6 +3696,7 @@ def listar_pendientes(
               id,
               placa,
               tipo_vehiculo,
+              servicio,
               marca,
               modelo,
               ano_modelo,
@@ -3864,11 +3988,13 @@ def cobrar_vehiculo(
     es_prueba_auditoria = _es_prueba_auditoria(getattr(vehiculo, "tipo_vehiculo", None))
     es_cobro_exento = es_reinspeccion_exenta or es_prueba_auditoria
     es_preventiva_cobro = _es_servicio_preventiva(getattr(vehiculo, "tipo_vehiculo", None))
+    es_peritaje_cobro = _es_peritaje(getattr(vehiculo, "servicio", None))
     # Red de seguridad: si recepción registró cobro normal pero la placa es elegible
     # a reinpección, no permitir cobrar dinero (caso CZK66E Putumayo).
     if (
         not es_cobro_exento
         and not es_preventiva_cobro
+        and not es_peritaje_cobro
         and Decimal(str(vehiculo.total_cobrado or 0)) > 0
     ):
         placa_chk = (vehiculo.placa or "").strip().upper()
@@ -3959,6 +4085,32 @@ def cobrar_vehiculo(
             vehiculo.comision_soat = Decimal(0)
             vehiculo.total_cobrado = Decimal(0)
             vehiculo.tiene_soat = False
+        elif es_peritaje_cobro:
+            if cobro_data.valor_preventiva is None or cobro_data.valor_preventiva <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Debe ingresar un valor mayor a 0 para el peritaje.",
+                )
+            if Decimal(str(cobro_data.valor_preventiva)).as_tuple().exponent < 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="El valor del peritaje debe ingresarse sin decimales (pesos COP enteros).",
+                )
+            vehiculo.valor_rtm = cobro_data.valor_preventiva
+            comision_soat = Decimal(0)
+            if cobro_data.tiene_soat:
+                tipo_comision = mapear_tipo_vehiculo_a_comision(vehiculo.tipo_vehiculo)
+                comision = resolver_comision_soat(
+                    db,
+                    tenant_id=current_user.tenant_id,
+                    tipo_vehiculo=tipo_comision,
+                    sucursal_id=active_sucursal_id,
+                )
+                if comision:
+                    comision_soat = comision.valor_comision
+            vehiculo.tiene_soat = cobro_data.tiene_soat
+            vehiculo.comision_soat = comision_soat
+            vehiculo.total_cobrado = vehiculo.valor_rtm + comision_soat
         # Si es PREVENTIVA y viene valor manual, actualizar
         elif vehiculo.tipo_vehiculo == "preventiva":
             if cobro_data.valor_preventiva is None or cobro_data.valor_preventiva <= 0:
@@ -4026,9 +4178,13 @@ def cobrar_vehiculo(
             .filter(TenantFactusSettings.tenant_id == current_user.tenant_id)
             .first()
         )
-        modo_factus = (fs is not None and fs.modo == "factus") and not es_cobro_exento
+        modo_factus = (
+            (fs is not None and fs.modo == "factus")
+            and not es_cobro_exento
+            and not es_peritaje_cobro
+        )
         range_id_cobro: int | None = None
-        if fs is not None and not es_cobro_exento:
+        if fs is not None and not es_cobro_exento and not es_peritaje_cobro:
             range_id_cobro = resolve_numbering_range_id_for_cobro(
                 db,
                 tenant_id=current_user.tenant_id,
@@ -4049,6 +4205,11 @@ def cobrar_vehiculo(
             vehiculo.numero_factura_dian = (
                 vehiculo.numero_factura_dian
                 or f"AUDITORIA-{vehiculo.placa}-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
+            )
+        elif es_peritaje_cobro:
+            vehiculo.numero_factura_dian = (
+                vehiculo.numero_factura_dian
+                or f"PERITAJE-{vehiculo.placa}-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
             )
         elif es_preventiva_cobro and tenant_cobra_preventiva_sin_factus(tenant_row):
             vehiculo.numero_factura_dian = (
@@ -4181,7 +4342,7 @@ def cobrar_vehiculo(
                     monto=monto_rtm,
                     metodo_pago=metodo,
                     canal_transferencia=canal_mov,
-                    concepto=f"RTM {vehiculo.placa} ({metodo.replace('_', ' ').title()}) - {vehiculo.cliente_nombre}",
+                    concepto=f"{'Peritaje' if es_peritaje_cobro else 'RTM'} {vehiculo.placa} ({metodo.replace('_', ' ').title()}) - {vehiculo.cliente_nombre}",
                     ingresa_efectivo=ingresa_efectivo,
                     created_by=current_user.id
                 )
@@ -4219,7 +4380,7 @@ def cobrar_vehiculo(
                 monto=vehiculo.valor_rtm,
                 metodo_pago=metodo_pago,
                 canal_transferencia=canal_mov,
-                concepto=f"RTM {vehiculo.placa} - {vehiculo.cliente_nombre}",
+                concepto=f"{'Peritaje' if es_peritaje_cobro else 'RTM'} {vehiculo.placa} - {vehiculo.cliente_nombre}",
                 ingresa_efectivo=ingresa_efectivo_fisico,
                 created_by=current_user.id
             )
@@ -5124,6 +5285,7 @@ def _listar_cobrados_en_rango(
             VehiculoProceso.id,
             VehiculoProceso.placa,
             VehiculoProceso.tipo_vehiculo,
+            VehiculoProceso.servicio,
             VehiculoProceso.cliente_nombre,
             VehiculoProceso.cliente_documento,
             VehiculoProceso.cliente_telefono,

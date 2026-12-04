@@ -59,6 +59,7 @@ export default function Agendamiento() {
   const { user } = useAuth();
   const tenantUser = user && 'tenant_id' in user ? (user as Usuario) : null;
   const motocarroEnabled = Boolean(tenantUser?.tenant_motocarro_enabled);
+  const peritajeEnabled = Boolean(tenantUser?.tenant_peritaje_enabled);
   const queryClient = useQueryClient();
   const [fecha, setFecha] = useState(todayIso);
   const [statusFilter, setStatusFilter] = useState('');
@@ -90,8 +91,10 @@ export default function Agendamiento() {
   });
 
   const anoModeloNumber = Number(anoModelo || 0);
+  const esPeritaje = form.servicio === 'peritaje';
   const canEstimate = Boolean(
-    form.tipo_vehiculo &&
+    !esPeritaje &&
+      form.tipo_vehiculo &&
       /^\d{4}$/.test(anoModelo) &&
       anoModeloNumber >= 1950 &&
       anoModeloNumber <= currentYear + 1
@@ -469,7 +472,17 @@ export default function Agendamiento() {
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-500 mb-1">Servicio</label>
-                  <select className="input-corporate" value={form.tipo_vehiculo} onChange={(e) => setForm((p) => ({ ...p, tipo_vehiculo: e.target.value }))}>
+                  <select
+                    className="input-corporate"
+                    value={form.tipo_vehiculo}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        tipo_vehiculo: e.target.value,
+                        servicio: e.target.value === 'preventiva' ? 'rtm' : p.servicio,
+                      }))
+                    }
+                  >
                     <option value="liviano_particular">Liviano particular</option>
                     <option value="moto">Moto</option>
                     <option value="liviano_publico">Liviano público</option>
@@ -483,6 +496,25 @@ export default function Agendamiento() {
                     )}
                     <option value="preventiva">Preventiva</option>
                   </select>
+                  {peritajeEnabled && (
+                    <label className="mt-2 flex items-center gap-2 text-xs font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={esPeritaje}
+                        onChange={(e) =>
+                          setForm((p) => ({
+                            ...p,
+                            servicio: e.target.checked ? 'peritaje' : 'rtm',
+                            tipo_vehiculo:
+                              e.target.checked && p.tipo_vehiculo === 'preventiva'
+                                ? 'liviano_particular'
+                                : p.tipo_vehiculo,
+                          }))
+                        }
+                      />
+                      Es peritaje
+                    </label>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-500 mb-1">Modelo/Año (informativo)</label>
@@ -498,19 +530,24 @@ export default function Agendamiento() {
                 </div>
               </div>
               <div className="w-full md:w-[78%] mx-auto rounded-xl border border-amber-200 bg-amber-100/80 p-2.5 text-center">
-                <p className="text-xs font-semibold text-amber-900">Valor estimado RTM (informativo)</p>
-                {estimatedRtmQuery.isLoading && <p className="text-xs text-amber-800 mt-1">Calculando valor estimado…</p>}
-                {!canEstimate && (
+                <p className="text-xs font-semibold text-amber-900">
+                  {esPeritaje ? 'Peritaje' : 'Valor estimado RTM (informativo)'}
+                </p>
+                {esPeritaje && (
+                  <p className="text-sm font-semibold text-amber-950 mt-1">El valor se definirá manualmente en Caja.</p>
+                )}
+                {!esPeritaje && estimatedRtmQuery.isLoading && <p className="text-xs text-amber-800 mt-1">Calculando valor estimado…</p>}
+                {!esPeritaje && !canEstimate && (
                   <p className="text-xs text-amber-800 mt-1">
                     Selecciona tipo de vehículo y digita un modelo/año válido para estimar.
                   </p>
                 )}
-                {canEstimate && estimatedRtmQuery.isError && (
+                {!esPeritaje && canEstimate && estimatedRtmQuery.isError && (
                   <p className="text-xs text-amber-800 mt-1">
                     No fue posible estimar en este momento. Puedes crear la cita sin problema.
                   </p>
                 )}
-                {canEstimate &&
+                {!esPeritaje && canEstimate &&
                   !estimatedRtmQuery.isLoading &&
                   !estimatedRtmQuery.isError &&
                   estimatedRtmQuery.data?.disponible &&
@@ -519,16 +556,18 @@ export default function Agendamiento() {
                       Valor estimado del servicio: ${formatCurrency(estimatedRtmQuery.data.valor_total)}
                     </p>
                   )}
-                {canEstimate &&
+                {!esPeritaje && canEstimate &&
                   !estimatedRtmQuery.isLoading &&
                   !estimatedRtmQuery.isError &&
                   !estimatedRtmQuery.data?.disponible && (
                     <p className="text-xs text-amber-800 mt-1">{estimatedRtmQuery.data?.mensaje}</p>
                   )}
-                <p className="text-[11px] text-amber-700 mt-1 flex items-center justify-center gap-1">
-                  <Info className="w-3 h-3 shrink-0" />
-                  <span>Solo referencia comercial. El valor final se define en recepción.</span>
-                </p>
+                {!esPeritaje && (
+                  <p className="text-[11px] text-amber-700 mt-1 flex items-center justify-center gap-1">
+                    <Info className="w-3 h-3 shrink-0" />
+                    <span>Solo referencia comercial. El valor final se define en recepción.</span>
+                  </p>
+                )}
               </div>
             </div>
 
@@ -653,7 +692,11 @@ export default function Agendamiento() {
                         <p className="text-xs text-slate-500">{row.cliente_email || 'Sin correo'}</p>
                       </td>
                       <td>{row.placa}</td>
-                      <td className="capitalize">{row.tipo_vehiculo.replaceAll('_', ' ')}</td>
+                      <td className="capitalize">
+                        {(row.servicio || '').toLowerCase() === 'peritaje'
+                          ? `Peritaje · ${row.tipo_vehiculo.replaceAll('_', ' ')}`
+                          : row.tipo_vehiculo.replaceAll('_', ' ')}
+                      </td>
                       <td className="text-xs text-slate-600 whitespace-nowrap">{sourceLabel(row.source)}</td>
                       <td className="max-w-[140px] text-xs text-slate-600 truncate" title={row.notes || ''}>
                         {row.notes?.trim() ? row.notes : '—'}

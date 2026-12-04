@@ -70,6 +70,7 @@ class PublicAppointmentCreateRequest(BaseModel):
     cliente_celular: Optional[str] = Field(default=None, max_length=30)
     placa: str = Field(min_length=5, max_length=10)
     tipo_vehiculo: str = Field(min_length=2, max_length=40)
+    servicio: str = Field(default="rtm", max_length=20)
     ano_modelo: Optional[str] = Field(default=None, max_length=10)
     fecha: str
     hora: str
@@ -138,6 +139,7 @@ class AppointmentResponse(BaseModel):
     cliente_celular: Optional[str] = None
     placa: str
     tipo_vehiculo: str
+    servicio: str = "rtm"
     scheduled_at: datetime
     status: str
     source: str
@@ -175,6 +177,7 @@ def _appointment_to_response(row: Appointment) -> AppointmentResponse:
         cliente_celular=row.cliente_celular,
         placa=row.placa,
         tipo_vehiculo=row.tipo_vehiculo,
+        servicio=(getattr(row, "servicio", None) or "rtm"),
         scheduled_at=row.scheduled_at,
         status=row.status,
         source=row.source,
@@ -325,8 +328,26 @@ def _format_fecha_es(target_date: date) -> str:
     return f"{target_date.day} de {MONTHS_ES[target_date.month - 1]} de {target_date.year}"
 
 
-def _humanize_service(tipo_vehiculo: str) -> str:
+def _servicio_cita(servicio: str | None, tipo_vehiculo: str, tenant: Tenant) -> str:
+    valor = (servicio or "rtm").strip().lower()
+    if valor not in ("rtm", "peritaje"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El servicio debe ser revisión o peritaje.")
+    if valor == "peritaje":
+        if not bool(getattr(tenant, "peritaje_enabled", False)):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Este CDA no tiene el peritaje habilitado.")
+        if (tipo_vehiculo or "").strip().lower() in ("", "preventiva", "pruebas_auditoria"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El peritaje necesita la clase del vehículo.",
+            )
+    return valor
+
+
+def _humanize_service(tipo_vehiculo: str, servicio: str | None = None) -> str:
     normalized = (tipo_vehiculo or "").strip().lower()
+    if (servicio or "").strip().lower() == "peritaje":
+        clase = normalized.replace("_", " ") or "vehículo"
+        return f"Peritaje · {clase}"
     mapping = {
         "moto": "Revisión técnico-mecánica de moto",
         "liviano_particular": "Revisión técnico-mecánica vehículo liviano particular",
@@ -526,7 +547,7 @@ def _send_appointment_email_notification(
         hora_legible = scheduled_at.strftime("%H:%M")
         marca, etiqueta, sede_linea = _lugar_cita(db, tenant, appointment)
         if cliente_email:
-            tipo_servicio = _humanize_service(tipo_vehiculo)
+            tipo_servicio = _humanize_service(tipo_vehiculo, getattr(appointment, "servicio", None))
             google_calendar_url = _build_google_calendar_url(
                 nombre_cda=etiqueta,
                 placa=placa,
@@ -536,7 +557,7 @@ def _send_appointment_email_notification(
             ics_download_url = _build_ics_download_url(appointment.public_token)
             valor_aproximado = None
             raw_ano = (ano_modelo or "").strip()
-            if raw_ano:
+            if raw_ano and (getattr(appointment, "servicio", None) or "").strip().lower() != "peritaje":
                 try:
                     estimated = _estimate_tarifa_for_tenant(
                         db,
@@ -594,7 +615,7 @@ def _send_appointment_reminder_notification(
     hora_legible = appointment.scheduled_at.strftime("%H:%M")
     email_ok = False
     if appointment.cliente_email:
-        tipo_servicio = _humanize_service(appointment.tipo_vehiculo)
+        tipo_servicio = _humanize_service(appointment.tipo_vehiculo, getattr(appointment, "servicio", None))
         google_calendar_url = _build_google_calendar_url(
             nombre_cda=etiqueta,
             placa=appointment.placa,
@@ -740,6 +761,7 @@ def book_public_appointment(
 ):
     tenant = _get_tenant_or_404(db, tenant_slug)
     exigir_motocarro_habilitado(tenant, payload.tipo_vehiculo)
+    servicio_cita = _servicio_cita(payload.servicio, payload.tipo_vehiculo, tenant)
     sede_id = _resolve_public_sucursal_id(db, tenant.id, payload.sucursal_id)
     target_date = _parse_date(payload.fecha)
     target_time = _parse_time(payload.hora)
@@ -762,6 +784,7 @@ def book_public_appointment(
         cliente_celular=(payload.cliente_celular or "").strip() or None,
         placa=payload.placa.strip().upper(),
         tipo_vehiculo=payload.tipo_vehiculo.strip().lower(),
+        servicio=servicio_cita,
         scheduled_at=scheduled_at,
         status="scheduled",
         source="public_link",
@@ -871,6 +894,7 @@ def create_internal_appointment(
     if not tenant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant no encontrado")
     exigir_motocarro_habilitado(tenant, payload.tipo_vehiculo)
+    servicio_cita = _servicio_cita(payload.servicio, payload.tipo_vehiculo, tenant)
 
     appointment = Appointment(
         tenant_id=current_user.tenant_id,
@@ -882,6 +906,7 @@ def create_internal_appointment(
         cliente_celular=(payload.cliente_celular or "").strip() or None,
         placa=payload.placa.strip().upper(),
         tipo_vehiculo=payload.tipo_vehiculo.strip().lower(),
+        servicio=servicio_cita,
         scheduled_at=scheduled_at,
         status="scheduled",
         source=(payload.source or "manual").strip().lower(),
@@ -984,7 +1009,7 @@ def download_public_calendar_event(token: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant no encontrado")
 
     _marca, etiqueta, _sede_linea = _lugar_cita(db, tenant, appointment)
-    tipo_servicio = _humanize_service(appointment.tipo_vehiculo)
+    tipo_servicio = _humanize_service(appointment.tipo_vehiculo, getattr(appointment, "servicio", None))
     ics = _build_ics_content(appointment=appointment, nombre_cda=etiqueta, tipo_servicio=tipo_servicio)
     file_hash = hashlib.md5(str(appointment.id).encode("utf-8")).hexdigest()[:10]
     filename = f"cita-{file_hash}.ics"
@@ -1028,6 +1053,7 @@ def check_in_appointment(
         "prefill": {
             "placa": appointment.placa,
             "tipo_vehiculo": appointment.tipo_vehiculo,
+            "servicio": getattr(appointment, "servicio", None) or "rtm",
             "cliente_nombre": appointment.cliente_nombre,
             "cliente_tipo_documento": appointment.cliente_tipo_documento,
             "cliente_documento": appointment.cliente_documento,

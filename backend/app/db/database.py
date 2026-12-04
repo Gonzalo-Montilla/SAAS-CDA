@@ -71,6 +71,7 @@ def ensure_tenant_baseline_schema(db):
                 payroll_used INTEGER NOT NULL DEFAULT 0,
                 motocarro_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 preventiva_sin_factus BOOLEAN NOT NULL DEFAULT FALSE,
+                peritaje_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 cuenta_principal_nombre VARCHAR(80),
                 sarlaft_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 sarlaft_mode VARCHAR(20) NOT NULL DEFAULT 'manual',
@@ -105,6 +106,7 @@ def ensure_tenant_baseline_schema(db):
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS payroll_used INTEGER NOT NULL DEFAULT 0"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS motocarro_enabled BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS preventiva_sin_factus BOOLEAN"))
+    db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS peritaje_enabled BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS cuenta_principal_nombre VARCHAR(80)"))
     # Una sola vez: filas NULL (columna recién creada) con tarifas de motocarro nacen encendidas.
     # No reescribir FALSE en arranques posteriores: el switch SaaS debe poder apagarse.
@@ -150,6 +152,7 @@ def ensure_tenant_baseline_schema(db):
     db.execute(text("UPDATE tenants SET payroll_documents = COALESCE(payroll_documents, 0)"))
     db.execute(text("UPDATE tenants SET motocarro_enabled = COALESCE(motocarro_enabled, FALSE)"))
     db.execute(text("UPDATE tenants SET preventiva_sin_factus = COALESCE(preventiva_sin_factus, FALSE)"))
+    db.execute(text("UPDATE tenants SET peritaje_enabled = COALESCE(peritaje_enabled, FALSE)"))
     db.execute(text("UPDATE tenants SET sarlaft_enabled = COALESCE(sarlaft_enabled, FALSE)"))
     db.execute(text("UPDATE tenants SET sarlaft_mode = COALESCE(NULLIF(sarlaft_mode, ''), 'manual')"))
     db.execute(text("UPDATE tenants SET pos_receipt_enabled = COALESCE(pos_receipt_enabled, FALSE)"))
@@ -174,6 +177,8 @@ def ensure_tenant_baseline_schema(db):
     db.execute(text("ALTER TABLE tenants ALTER COLUMN motocarro_enabled SET NOT NULL"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN preventiva_sin_factus SET DEFAULT FALSE"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN preventiva_sin_factus SET NOT NULL"))
+    db.execute(text("ALTER TABLE tenants ALTER COLUMN peritaje_enabled SET DEFAULT FALSE"))
+    db.execute(text("ALTER TABLE tenants ALTER COLUMN peritaje_enabled SET NOT NULL"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN sarlaft_enabled SET NOT NULL"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN sarlaft_mode SET NOT NULL"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN pos_receipt_enabled SET NOT NULL"))
@@ -349,6 +354,14 @@ def ensure_tenant_domain_schema(db):
     db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS valor_excluido_servicio NUMERIC(12,2)"))
     db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS certificado_entregado_at TIMESTAMP WITHOUT TIME ZONE"))
     db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS certificado_entregado_por UUID"))
+    db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS servicio VARCHAR(20)"))
+    db.execute(text("UPDATE vehiculos_proceso SET servicio = 'rtm' WHERE servicio IS NULL OR TRIM(servicio) = ''"))
+    db.execute(text("ALTER TABLE vehiculos_proceso ALTER COLUMN servicio SET DEFAULT 'rtm'"))
+    db.execute(text("ALTER TABLE vehiculos_proceso ALTER COLUMN servicio SET NOT NULL"))
+    db.execute(text("ALTER TABLE appointments ADD COLUMN IF NOT EXISTS servicio VARCHAR(20)"))
+    db.execute(text("UPDATE appointments SET servicio = 'rtm' WHERE servicio IS NULL OR TRIM(servicio) = ''"))
+    db.execute(text("ALTER TABLE appointments ALTER COLUMN servicio SET DEFAULT 'rtm'"))
+    db.execute(text("ALTER TABLE appointments ALTER COLUMN servicio SET NOT NULL"))
     db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS revision_cierre_resultado VARCHAR(40)"))
     db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS revision_cierre_observacion TEXT"))
     db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS revision_cierre_at TIMESTAMP WITHOUT TIME ZONE"))

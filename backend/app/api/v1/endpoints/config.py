@@ -278,6 +278,7 @@ def obtener_tenant_branding_publico(
         "color_secundario": tenant.color_secundario,
         "login_url": login_url,
         "motocarro_enabled": bool(getattr(tenant, "motocarro_enabled", False)),
+        "peritaje_enabled": bool(getattr(tenant, "peritaje_enabled", False)),
     }
 
 

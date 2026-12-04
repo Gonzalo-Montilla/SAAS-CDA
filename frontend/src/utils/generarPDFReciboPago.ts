@@ -7,6 +7,7 @@ import { etiquetaTipoVehiculoMayus } from './formatTipoVehiculo';
 interface DatosReciboPagoPDF {
   placa: string;
   tipoVehiculo: string;
+  servicio?: string | null;
   marca?: string;
   modelo?: string;
   anoModelo: number;
@@ -87,13 +88,19 @@ export async function generarPDFReciboPagoParaEnvio(datos: DatosReciboPagoPDF): 
   
   doc.setFontSize(10);
   doc.setFont('helvetica', 'italic');
-  doc.text('Revisión Técnico-Mecánica y de Emisiones Contaminantes', pageWidth / 2, y, { align: 'center' });
+  const esPeritaje = (datos.servicio || '').toLowerCase() === 'peritaje';
+  doc.text(
+    esPeritaje ? 'Peritaje vehicular' : 'Revisión Técnico-Mecánica y de Emisiones Contaminantes',
+    pageWidth / 2,
+    y,
+    { align: 'center' },
+  );
   y += 11;
   
   // Número de recibo
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  const numeroRecibo = `RTM-${fecha.getFullYear()}-${String(Date.now()).slice(-6)}`;
+  const numeroRecibo = `${esPeritaje ? 'PERITAJE' : 'RTM'}-${fecha.getFullYear()}-${String(Date.now()).slice(-6)}`;
   doc.text(`No. ${numeroRecibo}`, pageWidth - leftMargin, y, { align: 'right' });
   y += 10;
   
@@ -112,7 +119,11 @@ export async function generarPDFReciboPagoParaEnvio(datos: DatosReciboPagoPDF): 
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
   y = addText(`Placa: ${datos.placa}`, leftMargin, y, { fontSize: 12, bold: true });
-  y = addText(`Tipo: ${etiquetaTipoVehiculoMayus(datos.tipoVehiculo)}`, leftMargin, y);
+  y = addText(
+    `Tipo: ${esPeritaje ? 'PERITAJE · ' : ''}${etiquetaTipoVehiculoMayus(datos.tipoVehiculo)}`,
+    leftMargin,
+    y,
+  );
   
   if (datos.marca) {
     y = addText(`Marca: ${datos.marca}`, leftMargin, y);
@@ -155,7 +166,7 @@ export async function generarPDFReciboPagoParaEnvio(datos: DatosReciboPagoPDF): 
   // RTM
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  doc.text('Revisión Técnico-Mecánica (RTM):', leftMargin + 5, y);
+  doc.text(esPeritaje ? 'Peritaje:' : 'Revisión Técnico-Mecánica (RTM):', leftMargin + 5, y);
   doc.setFont('helvetica', 'bold');
   doc.text(formatCOP(datos.valorRTM), pageWidth - leftMargin - 5, y, { align: 'right' });
   y += 7;

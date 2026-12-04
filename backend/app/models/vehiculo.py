@@ -47,6 +47,8 @@ class VehiculoProceso(Base):
     # Datos del vehículo
     placa = Column(String(10), nullable=False, index=True)
     tipo_vehiculo = Column(String(50), nullable=False, default="moto")
+    # rtm | peritaje. La clase física sigue en tipo_vehiculo.
+    servicio = Column(String(20), nullable=False, default="rtm")
     marca = Column(String(100))
     modelo = Column(String(100))
     ano_modelo = Column(Integer, nullable=False)  # Para calcular tarifa

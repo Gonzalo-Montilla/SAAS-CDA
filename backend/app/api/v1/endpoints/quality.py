@@ -9,12 +9,13 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy import false, or_
+from sqlalchemy import and_, false, or_
 from sqlalchemy.orm import Session
 
 from app.api.v1.endpoints.vehiculos import (
     REINSPECCION_VENTANA_DIAS,
     _build_reinspeccion_context_for_origen,
+    _es_peritaje,
     _es_servicio_preventiva,
 )
 from app.core.config import settings
@@ -35,6 +36,7 @@ from app.utils.rtm_reminders import (
 from app.utils.email import (
     enviar_email,
     generar_email_aprobacion_inspeccion_cliente,
+    generar_email_peritaje_informe,
     generar_email_recordatorio_control_preventivo,
     generar_email_recordatorio_proxima_rtm,
     generar_email_rechazo_reinspeccion_cliente,
@@ -272,6 +274,7 @@ class QualityInviteItem(BaseModel):
     sucursal_nombre: str | None = None
     placa: str
     tipo_vehiculo: str
+    servicio: str = "rtm"
     status: str
     scheduled_send_at: datetime
     sent_at: datetime | None = None
@@ -386,7 +389,7 @@ class RTMReminderManualSendResponse(BaseModel):
 class MarkCertificateDeliveredResponse(BaseModel):
     success: bool
     vehiculo_id: str
-    resultado: Literal["aprobado", "rechazado"]
+    resultado: Literal["aprobado", "rechazado", "informe"]
     certificado_entregado_at: datetime | None = None
     certificado_entregado_por: str | None = None
     observacion: str | None = None
@@ -394,7 +397,7 @@ class MarkCertificateDeliveredResponse(BaseModel):
 
 
 class MarkCertificateDeliveredRequest(BaseModel):
-    resultado: Literal["aprobado", "rechazado"]
+    resultado: Literal["aprobado", "rechazado", "informe"]
     observacion: str | None = Field(default=None, max_length=2000)
 
 
@@ -424,6 +427,8 @@ _IN_PERSON_SUBMIT_STATUSES = frozenset({"pending", "no_email", "sent", "failed"}
 
 def _resolver_resultado_cierre_actual(vehiculo: VehiculoProceso) -> Literal["aprobado", "rechazado"] | None:
     resultado = (vehiculo.revision_cierre_resultado or "").strip().lower()
+    if resultado == "informe" or _es_peritaje(getattr(vehiculo, "servicio", None)):
+        return None
     if resultado == "aprobado":
         return "aprobado"
     if resultado == "rechazado":
@@ -461,7 +466,10 @@ def _filtros_mismo_ciclo_servicio(tipo_origen: str | None) -> list:
     if _es_servicio_preventiva(tipo_origen):
         return [VehiculoProceso.tipo_vehiculo == "preventiva"]
     return [
-        ~VehiculoProceso.tipo_vehiculo.in_(["preventiva", "pruebas_auditoria"]),
+        and_(
+            ~VehiculoProceso.tipo_vehiculo.in_(["preventiva", "pruebas_auditoria"]),
+            or_(VehiculoProceso.servicio.is_(None), VehiculoProceso.servicio != "peritaje"),
+        )
     ]
 
 
@@ -649,6 +657,7 @@ def _invite_to_item(
         sucursal_nombre=invite.sucursal_nombre,
         placa=invite.placa,
         tipo_vehiculo=invite.tipo_vehiculo,
+        servicio=(getattr(vehiculo, "servicio", None) or "rtm") if vehiculo else "rtm",
         status=invite.status,
         scheduled_send_at=invite.scheduled_send_at,
         sent_at=invite.sent_at,
@@ -1378,7 +1387,7 @@ def mark_certificate_delivered(
     if not vehiculo:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehículo no encontrado")
 
-    if vehiculo.revision_cierre_resultado in {"aprobado", "rechazado"}:
+    if vehiculo.revision_cierre_resultado in {"aprobado", "rechazado", "informe"}:
         entregador_nombre = "Usuario"
         if vehiculo.certificado_entregado_por:
             entregador = db.query(Usuario).filter(Usuario.id == vehiculo.certificado_entregado_por).first()
@@ -1403,6 +1412,23 @@ def mark_certificate_delivered(
     now = _now_naive()
     resultado = payload.resultado
     observacion = (payload.observacion or "").strip() or None
+    es_peritaje_cierre = _es_peritaje(getattr(vehiculo, "servicio", None))
+    if es_peritaje_cierre:
+        if resultado != "informe":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El peritaje se cierra con el informe. No lleva aprobado ni rechazado.",
+            )
+        if not observacion:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="La observación es obligatoria al entregar el informe de peritaje.",
+            )
+    elif resultado == "informe":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El informe solo cierra un peritaje.",
+        )
     if resultado == "rechazado" and not observacion:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1413,7 +1439,11 @@ def mark_certificate_delivered(
     vehiculo.revision_cierre_observacion = observacion
     vehiculo.revision_cierre_at = now
     vehiculo.revision_cierre_por = current_user.id
-    if resultado == "aprobado":
+    if resultado == "informe":
+        vehiculo.estado = EstadoVehiculo.COMPLETADO
+        vehiculo.certificado_entregado_at = now
+        vehiculo.certificado_entregado_por = current_user.id
+    elif resultado == "aprobado":
         vehiculo.estado = EstadoVehiculo.APROBADO
         vehiculo.certificado_entregado_at = now
         vehiculo.certificado_entregado_por = current_user.id
@@ -1438,26 +1468,53 @@ def mark_certificate_delivered(
     db.refresh(vehiculo)
 
     tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
-    _notificar_resultado_inspeccion_cliente(
-        db,
-        tenant=tenant,
-        vehiculo=vehiculo,
-        resultado=resultado,
-        observacion=observacion or "",
-    )
+    correo_nota = ""
+    if resultado == "informe":
+        cliente_email = (vehiculo.cliente_email or "").strip().lower()
+        if not cliente_email:
+            correo_nota = " El cliente no tiene correo; el informe quedó cerrado igual."
+        else:
+            try:
+                nombre_cda = (getattr(tenant, "nombre_comercial", None) or getattr(tenant, "nombre", None) or "el CDA")
+                sent = enviar_email(
+                    cliente_email,
+                    f"Gracias por tu peritaje - {nombre_cda}",
+                    generar_email_peritaje_informe(nombre_cda, vehiculo.placa or ""),
+                )
+                correo_nota = (
+                    " Se envió el correo de agradecimiento."
+                    if sent
+                    else " No se pudo enviar el correo; el informe quedó cerrado."
+                )
+            except Exception as email_exc:
+                print(f"[WARN] Correo de peritaje no enviado: {email_exc}")
+                correo_nota = " No se pudo enviar el correo; el informe quedó cerrado."
+    else:
+        _notificar_resultado_inspeccion_cliente(
+            db,
+            tenant=tenant,
+            vehiculo=vehiculo,
+            resultado=resultado,
+            observacion=observacion or "",
+        )
+
+    if resultado == "informe":
+        message = f"Informe de peritaje entregado.{correo_nota}"
+    elif resultado == "aprobado":
+        message = "Resultado registrado: aprobado y certificado entregado."
+    else:
+        message = "Resultado registrado: rechazado (sin entrega de certificado)."
 
     return MarkCertificateDeliveredResponse(
         success=True,
         vehiculo_id=str(vehiculo.id),
         resultado=resultado,
         certificado_entregado_at=vehiculo.certificado_entregado_at,
-        certificado_entregado_por=current_user.nombre_completo if resultado == "aprobado" else None,
-        observacion=observacion,
-        message=(
-            "Resultado registrado: aprobado y certificado entregado."
-            if resultado == "aprobado"
-            else "Resultado registrado: rechazado (sin entrega de certificado)."
+        certificado_entregado_por=(
+            current_user.nombre_completo if resultado in {"aprobado", "informe"} else None
         ),
+        observacion=observacion,
+        message=message,
     )
 
 
@@ -1506,6 +1563,14 @@ def corregir_cierre_resultado(
     )
     if not vehiculo:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehículo no encontrado")
+
+    if _es_peritaje(getattr(vehiculo, "servicio", None)) or (
+        (vehiculo.revision_cierre_resultado or "").strip().lower() == "informe"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El informe de peritaje no se corrige como aprobado o rechazado.",
+        )
 
     resultado_anterior = _resolver_resultado_cierre_actual(vehiculo)
     if resultado_anterior not in {"aprobado", "rechazado"}:

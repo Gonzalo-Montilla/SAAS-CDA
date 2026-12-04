@@ -131,7 +131,11 @@ def _format_fecha_es(target_date: datetime) -> str:
 
 
 def _rtm_anual_habilitado_por_cierre(vehiculo: VehiculoProceso) -> bool:
+    if (getattr(vehiculo, "servicio", None) or "").strip().lower() == "peritaje":
+        return False
     resultado = (getattr(vehiculo, "revision_cierre_resultado", "") or "").strip().lower()
+    if resultado == "informe":
+        return False
     if resultado == "aprobado":
         return True
     estado = getattr(vehiculo, "estado", None)
@@ -248,6 +252,8 @@ def schedule_rtm_renewal_reminder_for_vehicle(db: Session, vehiculo: VehiculoPro
     """
     tipo_vehiculo = (vehiculo.tipo_vehiculo or "").strip().lower()
     if tipo_vehiculo in {"pruebas_auditoria"}:
+        return None
+    if (getattr(vehiculo, "servicio", None) or "").strip().lower() == "peritaje":
         return None
     if bool(getattr(vehiculo, "reinspeccion_exenta", False)):
         return None

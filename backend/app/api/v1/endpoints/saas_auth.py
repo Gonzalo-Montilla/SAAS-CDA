@@ -143,6 +143,7 @@ class SaaSTenantSummary(BaseModel):
     sarlaft_enabled: bool = False
     motocarro_enabled: bool = False
     preventiva_sin_factus: bool = False
+    peritaje_enabled: bool = False
     sarlaft_mode: str = "manual"
     # NULL = default global; 0 = ilimitado; >0 = MB de este CDA
     documentos_quota_mb: int | None = None
@@ -212,6 +213,7 @@ class SaaSTenantCoreDataPatch(BaseModel):
     sarlaft_enabled: bool | None = None
     motocarro_enabled: bool | None = None
     preventiva_sin_factus: bool | None = None
+    peritaje_enabled: bool | None = None
     sarlaft_mode: str | None = Field(default=None, pattern="^(manual|api)$")
     # Enviar null explícito para volver al default global; 0 = ilimitado; >0 = MB custom
     documentos_quota_mb: int | None = Field(default=None, ge=0, le=102400)
@@ -946,6 +948,7 @@ def list_saas_tenants(
             sarlaft_enabled=bool(getattr(tenant, "sarlaft_enabled", False)),
             motocarro_enabled=bool(getattr(tenant, "motocarro_enabled", False)),
             preventiva_sin_factus=bool(getattr(tenant, "preventiva_sin_factus", False)),
+            peritaje_enabled=bool(getattr(tenant, "peritaje_enabled", False)),
             sarlaft_mode=(getattr(tenant, "sarlaft_mode", None) or "manual"),
             documentos_quota_mb=getattr(tenant, "documentos_quota_mb", None),
             login_url=f"{base_url}/{tenant.slug}",
@@ -1019,6 +1022,7 @@ def get_saas_tenant_profile(
         sarlaft_enabled=bool(getattr(tenant, "sarlaft_enabled", False)),
         motocarro_enabled=bool(getattr(tenant, "motocarro_enabled", False)),
         preventiva_sin_factus=bool(getattr(tenant, "preventiva_sin_factus", False)),
+        peritaje_enabled=bool(getattr(tenant, "peritaje_enabled", False)),
         sarlaft_mode=(getattr(tenant, "sarlaft_mode", None) or "manual"),
         documentos_quota_mb=getattr(tenant, "documentos_quota_mb", None),
         login_url=f"{base_url}/{tenant.slug}",
@@ -1174,6 +1178,8 @@ def patch_saas_tenant_core_data(
         tenant.motocarro_enabled = bool(data["motocarro_enabled"])
     if "preventiva_sin_factus" in data and data["preventiva_sin_factus"] is not None:
         tenant.preventiva_sin_factus = bool(data["preventiva_sin_factus"])
+    if "peritaje_enabled" in data and data["peritaje_enabled"] is not None:
+        tenant.peritaje_enabled = bool(data["peritaje_enabled"])
     if "sarlaft_mode" in data and data["sarlaft_mode"] is not None:
         tenant.sarlaft_mode = (str(data["sarlaft_mode"]).strip().lower() or "manual")
     if "documentos_quota_mb" in data:

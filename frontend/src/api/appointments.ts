@@ -9,6 +9,7 @@ export interface AppointmentCreatePayload {
   cliente_celular?: string;
   placa: string;
   tipo_vehiculo: string;
+  servicio?: 'rtm' | 'peritaje';
   ano_modelo?: string;
   fecha: string;
   hora: string;
@@ -75,6 +76,7 @@ export const appointmentsApi = {
     prefill?: {
       placa?: string;
       tipo_vehiculo?: string;
+      servicio?: string;
       cliente_nombre?: string;
       cliente_tipo_documento?: 'CC' | 'CE' | 'PA' | 'NIT';
       cliente_documento?: string;
@@ -88,6 +90,7 @@ export const appointmentsApi = {
       prefill?: {
         placa?: string;
         tipo_vehiculo?: string;
+        servicio?: string;
         cliente_nombre?: string;
         cliente_tipo_documento?: 'CC' | 'CE' | 'PA' | 'NIT';
         cliente_documento?: string;

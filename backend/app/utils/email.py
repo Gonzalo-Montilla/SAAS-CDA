@@ -512,6 +512,34 @@ def generar_email_bienvenida_recepcion_cliente(
     )
 
 
+def generar_email_peritaje_informe(
+    nombre_cda: str,
+    placa_vehiculo: str,
+) -> str:
+    """Agradecimiento al cerrar el peritaje. El CDA ya entregó y explicó el informe."""
+    safe_cda = html.escape(_display_cda(nombre_cda))
+    safe_placa = html.escape((placa_vehiculo or "").strip().upper())
+    body_html = f"""
+    <p>Te informamos que el peritaje de tu vehículo (placa <strong>{safe_placa}</strong>) ha finalizado satisfactoriamente en <strong>{safe_cda}</strong>.</p>
+    <div class="highlight">
+        Nuestro equipo ya debió entregarte el informe de resultados y explicarte los hallazgos de la inspección;
+        de lo contrario, uno de nuestros asesores se comunicará contigo en breve para hacerlo.
+        Si algo no quedó claro, puedes volver al punto de atención y te lo contamos de nuevo.
+    </div>
+    <p><strong>¡Gracias por confiar en {safe_cda}!</strong></p>
+    <p>Trabajamos por tu tranquilidad y confianza al elegir tu próximo vehículo.</p>
+    <p class="muted">
+        Saludos,<br />
+        {safe_cda}
+    </p>
+    """
+    return _render_email_corporativo(
+        title=f"Gracias por tu peritaje en {safe_cda}",
+        body_html=body_html,
+        label=f"Peritaje - {safe_cda}",
+    )
+
+
 def generar_email_llamado_caja_cliente(
     nombre_cda: str,
     nombre_cliente: str,

@@ -65,6 +65,12 @@ const hasValidRtmEmail = (email: string | null | undefined): boolean =>
   Boolean((email || '').trim() && (email || '').includes('@'));
 
 const getInviteResultadoCierre = (row: QualityInviteItem): 'aprobado' | 'rechazado' | null => {
+  if (
+    row.revision_cierre_resultado === 'informe' ||
+    (row.servicio || '').toLowerCase() === 'peritaje'
+  ) {
+    return null;
+  }
   if (row.revision_cierre_resultado === 'aprobado' || row.revision_cierre_resultado === 'rechazado') {
     return row.revision_cierre_resultado;
   }
@@ -190,7 +196,7 @@ export default function Calidad() {
   const [manualInviteId, setManualInviteId] = useState<string | null>(null);
   const [confirmEntregaInvite, setConfirmEntregaInvite] = useState<QualityInviteItem | null>(null);
   const [markingInviteId, setMarkingInviteId] = useState<string | null>(null);
-  const [cierreResultado, setCierreResultado] = useState<'aprobado' | 'rechazado'>('aprobado');
+  const [cierreResultado, setCierreResultado] = useState<'aprobado' | 'rechazado' | 'informe'>('aprobado');
   const [cierreObservacion, setCierreObservacion] = useState('');
   const [cierreConfirmAprobado, setCierreConfirmAprobado] = useState(false);
   const [confirmCorreccionInvite, setConfirmCorreccionInvite] = useState<QualityInviteItem | null>(null);
@@ -880,7 +886,11 @@ export default function Calidad() {
                       {row.sucursal_nombre || '—'}
                     </td>
                     <td className="font-semibold text-slate-900">{row.placa}</td>
-                    <td className="capitalize">{row.tipo_vehiculo.replaceAll('_', ' ')}</td>
+                    <td className="capitalize">
+                      {(row.servicio || '').toLowerCase() === 'peritaje'
+                        ? `Peritaje · ${row.tipo_vehiculo.replaceAll('_', ' ')}`
+                        : row.tipo_vehiculo.replaceAll('_', ' ')}
+                    </td>
                     <td>
                       <span className={statusClass(row.status)}>{statusLabel(row.status)}</span>
                       {row.status === 'pending' && row.cliente_email && (
@@ -905,7 +915,9 @@ export default function Calidad() {
                           <button
                             type="button"
                             onClick={() => {
-                              setCierreResultado('aprobado');
+                              setCierreResultado(
+                                (row.servicio || '').toLowerCase() === 'peritaje' ? 'informe' : 'aprobado',
+                              );
                               setCierreObservacion('');
                               setCierreConfirmAprobado(false);
                               setConfirmEntregaInvite(row);
@@ -916,7 +928,9 @@ export default function Calidad() {
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             {markCertificateDeliveredMutation.isLoading && markingInviteId === row.id
                               ? 'Marcando...'
-                              : 'Cerrar inspección'}
+                              : (row.servicio || '').toLowerCase() === 'peritaje'
+                                ? 'Entregar informe'
+                                : 'Cerrar inspección'}
                           </button>
                         ) : (
                           <>
@@ -924,10 +938,16 @@ export default function Calidad() {
                               className={`text-xs inline-flex items-center gap-1 ${
                                 row.revision_cierre_resultado === 'rechazado'
                                   ? 'badge badge-warning'
-                                  : 'badge badge-success'
+                                  : row.revision_cierre_resultado === 'informe'
+                                    ? 'badge bg-sky-100 text-sky-800'
+                                    : 'badge badge-success'
                               }`}
                               title={
-                                row.revision_cierre_resultado === 'aprobado' || (!row.revision_cierre_resultado && !!row.certificado_entregado_at)
+                                row.revision_cierre_resultado === 'informe'
+                                  ? `Informe entregado: ${row.certificado_entregado_at ? formatDateTimeShort(row.certificado_entregado_at) : ''}${
+                                      row.certificado_entregado_por ? ` · ${row.certificado_entregado_por}` : ''
+                                    }`
+                                  : row.revision_cierre_resultado === 'aprobado' || (!row.revision_cierre_resultado && !!row.certificado_entregado_at)
                                   ? `Aprobado y entregado: ${row.certificado_entregado_at ? formatDateTimeShort(row.certificado_entregado_at) : ''}${
                                       row.certificado_entregado_por ? ` · ${row.certificado_entregado_por}` : ''
                                     }`
@@ -935,7 +955,11 @@ export default function Calidad() {
                               }
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              {row.revision_cierre_resultado === 'rechazado' ? 'Rechazado' : 'Aprobado'}
+                              {row.revision_cierre_resultado === 'rechazado'
+                                ? 'Rechazado'
+                                : row.revision_cierre_resultado === 'informe'
+                                  ? 'Informe entregado'
+                                  : 'Aprobado'}
                             </span>
                             {puedeCorregirCierreInspeccion &&
                               getInviteResultadoCierre(row) &&
@@ -1874,15 +1898,31 @@ export default function Calidad() {
                 <CheckCircle2 className="w-6 h-6 text-emerald-600" />
               </div>
               <div>
-                <p className="text-base font-semibold text-slate-900">Cerrar resultado de inspección</p>
+                <p className="text-base font-semibold text-slate-900">
+                  {(confirmEntregaInvite.servicio || '').toLowerCase() === 'peritaje'
+                    ? 'Entregar informe de peritaje'
+                    : 'Cerrar resultado de inspección'}
+                </p>
                 <p className="text-sm text-slate-600 mt-1">
-                  Registra el resultado final para la placa{' '}
+                  {(confirmEntregaInvite.servicio || '').toLowerCase() === 'peritaje'
+                    ? 'Cierra el peritaje de la placa '
+                    : 'Registra el resultado final para la placa '}
                   <span className="font-semibold text-slate-800">{confirmEntregaInvite.placa}</span>.
                 </p>
-                <p className="text-xs text-slate-500 mt-1">Este registro define si puede aplicar reinspección por rechazo.</p>
+                {(confirmEntregaInvite.servicio || '').toLowerCase() !== 'peritaje' && (
+                  <p className="text-xs text-slate-500 mt-1">
+                    Este registro define si puede aplicar reinspección por rechazo.
+                  </p>
+                )}
               </div>
             </div>
             <div className="space-y-3 mb-4">
+              {(confirmEntregaInvite.servicio || '').toLowerCase() === 'peritaje' ? (
+                <p className="text-sm text-slate-700">
+                  Escribe lo que se le explicó al cliente. Si no hay correo, el cierre igual queda.
+                </p>
+              ) : (
+              <>
               <label className="flex items-center gap-2 text-sm text-slate-800">
                 <input
                   type="radio"
@@ -1901,11 +1941,15 @@ export default function Calidad() {
                 />
                 Rechazado (sin entrega de certificado)
               </label>
+              </>
+              )}
               <textarea
                 value={cierreObservacion}
                 onChange={(e) => setCierreObservacion(e.target.value)}
                 placeholder={
-                  cierreResultado === 'rechazado'
+                  (confirmEntregaInvite.servicio || '').toLowerCase() === 'peritaje'
+                    ? 'Qué se le explicó al cliente (obligatorio)'
+                    : cierreResultado === 'rechazado'
                     ? 'Observación obligatoria del rechazo'
                     : 'Observación opcional'
                 }
@@ -1917,7 +1961,8 @@ export default function Calidad() {
                   Para rechazo, la observación es obligatoria.
                 </p>
               )}
-              {cierreResultado === 'aprobado' && (
+              {cierreResultado === 'aprobado' &&
+                (confirmEntregaInvite.servicio || '').toLowerCase() !== 'peritaje' && (
                 <label className="flex items-start gap-2 text-sm text-slate-800 border border-amber-200 bg-amber-50 rounded-lg p-3">
                   <input
                     type="checkbox"
@@ -1947,8 +1992,15 @@ export default function Calidad() {
                 type="button"
                 onClick={() => {
                   const observacion = cierreObservacion.trim();
-                  if (cierreResultado === 'rechazado' && !observacion) {
-                    showToast('warning', 'Observación requerida', 'Debes registrar la observación del rechazo.');
+                  const esInforme = (confirmEntregaInvite.servicio || '').toLowerCase() === 'peritaje';
+                  if ((cierreResultado === 'rechazado' || esInforme) && !observacion) {
+                    showToast(
+                      'warning',
+                      'Observación requerida',
+                      esInforme
+                        ? 'Escribe lo que se le explicó al cliente.'
+                        : 'Debes registrar la observación del rechazo.',
+                    );
                     return;
                   }
                   if (cierreResultado === 'aprobado' && !cierreConfirmAprobado) {
@@ -1963,7 +2015,10 @@ export default function Calidad() {
                   markCertificateDeliveredMutation.mutate({
                     inviteId: confirmEntregaInvite.id,
                     payload: {
-                      resultado: cierreResultado,
+                      resultado:
+                        (confirmEntregaInvite.servicio || '').toLowerCase() === 'peritaje'
+                          ? 'informe'
+                          : cierreResultado,
                       observacion: observacion || undefined,
                     },
                   });
@@ -1975,7 +2030,11 @@ export default function Calidad() {
                 }
               >
                 <CheckCircle2 className="w-4 h-4" />
-                {markCertificateDeliveredMutation.isLoading ? 'Guardando...' : 'Guardar resultado'}
+                {markCertificateDeliveredMutation.isLoading
+                  ? 'Guardando...'
+                  : (confirmEntregaInvite.servicio || '').toLowerCase() === 'peritaje'
+                    ? 'Entregar informe'
+                    : 'Guardar resultado'}
               </button>
             </div>
           </div>

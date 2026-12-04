@@ -542,6 +542,7 @@ export default function Recepcion() {
   const { user } = useAuth();
   const tenantUser = user && 'tenant_id' in user ? (user as Usuario) : null;
   const motocarroEnabled = Boolean(tenantUser?.tenant_motocarro_enabled);
+  const peritajeEnabled = Boolean(tenantUser?.tenant_peritaje_enabled);
   const { showToast } = useToast();
   const anoActual = new Date().getFullYear();
   const [tarifaCalculada, setTarifaCalculada] = useState<TarifaCalculada | null>(null);
@@ -599,6 +600,8 @@ export default function Recepcion() {
   const [formatoExtra, setFormatoExtra] = useState<RecepcionFormatoExtra>(createDefaultFormatoExtra());
   /** Servicio preventiva (valor en Caja). No compite como tipo físico en el select. */
   const [esPreventiva, setEsPreventiva] = useState(false);
+  /** Peritaje: misma ficha, clase física aparte. Solo si CDASoft lo encendió. */
+  const [esPeritaje, setEsPeritaje] = useState(false);
   const [modoNoInspeccion, setModoNoInspeccion] = useState<'auto' | 'manual'>('auto');
   const firmaCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const firmaOperarioCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -814,6 +817,7 @@ export default function Recepcion() {
     agendamiento_prefill?: {
       placa?: string;
       tipo_vehiculo?: string;
+      servicio?: string;
       cliente_nombre?: string;
       cliente_tipo_documento?: VehiculoRegistro['cliente_tipo_documento'];
       cliente_documento?: string;
@@ -1183,6 +1187,11 @@ export default function Recepcion() {
         : null;
 
     setEsPreventiva(prefillEsPreventiva);
+    setEsPeritaje(
+      !prefillEsPreventiva &&
+        peritajeEnabled &&
+        (prefill.servicio || '').trim().toLowerCase() === 'peritaje',
+    );
     setFormData((prev) => ({
       ...prev,
       placa: (prefill.placa || prev.placa || '').toUpperCase(),
@@ -1216,7 +1225,7 @@ export default function Recepcion() {
     let cancelled = false;
 
     // Preventiva, pruebas de auditoría y reinspección sin cobro: no mostrar tarifa RTM.
-    if (esPreventiva || formData.tipo_vehiculo === 'pruebas_auditoria' || esReingresoRechazoInicial) {
+    if (esPreventiva || esPeritaje || formData.tipo_vehiculo === 'pruebas_auditoria' || esReingresoRechazoInicial) {
       setTarifaCalculada(null);
       setTarifaError('');
       return;
@@ -1255,7 +1264,7 @@ export default function Recepcion() {
     return () => {
       cancelled = true;
     };
-  }, [formData.ano_modelo, formData.tipo_vehiculo, anoActual, esPreventiva, esReingresoRechazoInicial]);
+  }, [formData.ano_modelo, formData.tipo_vehiculo, anoActual, esPreventiva, esPeritaje, esReingresoRechazoInicial]);
 
   const formularioTieneDatos = (): boolean => {
     const camposTexto = [
@@ -1331,6 +1340,7 @@ export default function Recepcion() {
       observaciones: '',
     });
     setEsPreventiva(false);
+    setEsPeritaje(false);
     setClienteFactusMunicipalityId(defaultClienteFactusMunicipalityId || '');
     setClienteFactusMunicipalityLabel('');
     setRuntSugerencia(null);
@@ -1392,6 +1402,7 @@ export default function Recepcion() {
         ? tipoApi
         : 'liviano_particular';
     setEsPreventiva(editEsPreventiva);
+    setEsPeritaje((vehiculo.servicio || '').toLowerCase() === 'peritaje');
     setFormData({
       placa: vehiculo.placa,
       tipo_vehiculo: tipoFisicoEdit,
@@ -2049,6 +2060,7 @@ export default function Recepcion() {
     }
     if (
       !modoEdicion &&
+      !esPeritaje &&
       reinspeccionInfo?.elegible_reingreso &&
       !esReingresoRechazoInicial &&
       formData.tipo_vehiculo !== 'pruebas_auditoria'
@@ -2072,6 +2084,7 @@ export default function Recepcion() {
     const dataConFotos = {
       ...formData,
       tipo_vehiculo: tipoParaApi,
+      servicio: esPeritaje && formData.tipo_vehiculo !== 'pruebas_auditoria' ? 'peritaje' as const : 'rtm' as const,
       placa: (formData.placa || '').trim().toUpperCase(),
       cliente_documento: normalizarDocumentoCliente(formData.cliente_documento, formData.cliente_tipo_documento),
       cliente_telefono: telDigits,
@@ -2105,6 +2118,7 @@ export default function Recepcion() {
       const tipo = value.trim().toLowerCase();
       if (tipo === 'pruebas_auditoria') {
         setEsPreventiva(false);
+        setEsPeritaje(false);
       }
       setFormData((prev) => ({ ...prev, tipo_vehiculo: value as string }));
       if (isTipoVehiculoFisico(tipo)) {
@@ -2119,6 +2133,19 @@ export default function Recepcion() {
     if (formData.tipo_vehiculo === 'pruebas_auditoria') return;
     setEsPreventiva(checked);
     if (checked) {
+      setEsPeritaje(false);
+      setEsReingresoRechazoInicial(false);
+    }
+    if (isTipoVehiculoFisico(formData.tipo_vehiculo)) {
+      setFormatoExtra((prev) => syncFormatoConTipoFisico(prev, formData.tipo_vehiculo));
+    }
+  };
+
+  const handleEsPeritajeChange = (checked: boolean) => {
+    if (!peritajeEnabled || formData.tipo_vehiculo === 'pruebas_auditoria') return;
+    setEsPeritaje(checked);
+    if (checked) {
+      setEsPreventiva(false);
       setEsReingresoRechazoInicial(false);
     }
     // Asegura que el formato tenga tipo visual físico (no "preventiva").
@@ -2939,6 +2966,33 @@ export default function Recepcion() {
                   <p className="mt-1 text-xs text-slate-500">
                     Valor manual en Caja. No cambia el tipo físico.
                   </p>
+                  {peritajeEnabled && (
+                    <>
+                      <label
+                        className={`mt-2 flex w-full min-h-[3.25rem] items-center gap-3 rounded-xl border px-4 py-3 transition-colors ${
+                          formData.tipo_vehiculo === 'pruebas_auditoria'
+                            ? 'border-slate-200 bg-slate-50 opacity-60'
+                            : esPeritaje
+                              ? 'border-sky-400 bg-sky-100 shadow-sm ring-1 ring-sky-300/50'
+                              : 'border-sky-200/80 bg-sky-50/70 hover:border-sky-300 hover:bg-sky-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 shrink-0 rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                          checked={esPeritaje}
+                          disabled={formData.tipo_vehiculo === 'pruebas_auditoria'}
+                          onChange={(e) => handleEsPeritajeChange(e.target.checked)}
+                        />
+                        <span className="min-w-0 text-sm font-semibold text-slate-800 leading-tight">
+                          Es peritaje
+                        </span>
+                      </label>
+                      <p className="mt-1 text-xs text-slate-500">
+                        Valor manual en Caja.
+                      </p>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -3847,6 +3901,19 @@ export default function Recepcion() {
                   <p className="text-3xl font-bold">{formatCOP(0)}</p>
                 </div>
               </div>
+            ) : esPeritaje ? (
+              <div>
+                <div className="bg-sky-50 border-2 border-sky-300 rounded-lg p-6 text-center">
+                  <DollarSign className="w-16 h-16 text-sky-600 mx-auto mb-3" />
+                  <p className="text-lg font-bold text-sky-900 mb-2">PERITAJE</p>
+                  <p className="text-sm text-sky-800">
+                    El valor se definirá manualmente en Caja
+                  </p>
+                  <p className="text-xs text-sky-900 mt-2 capitalize">
+                    Clase: {(formData.tipo_vehiculo || '').replaceAll('_', ' ')}
+                  </p>
+                </div>
+              </div>
             ) : esPreventiva ? (
               <div>
                 <div className="bg-yellow-50 border-2 border-yellow-300 rounded-lg p-6 text-center">
@@ -4200,7 +4267,11 @@ export default function Recepcion() {
                   <div className="flex justify-between items-start mb-2">
                     <div>
                       <p className="text-2xl font-bold text-slate-900">{vehiculo.placa}</p>
-                      <p className="text-sm text-slate-600">{etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}</p>
+                      <p className="text-sm text-slate-600">
+                        {(vehiculo.servicio || '').toLowerCase() === 'peritaje'
+                          ? `Peritaje · ${etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}`
+                          : etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}
+                      </p>
                     </div>
                     <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
                       vehiculo.estado === 'registrado' ? 'bg-yellow-100 text-yellow-800' :

@@ -160,6 +160,7 @@ type PosReceiptPrintPayload = {
   telefonoCda?: string | null;
   placa: string;
   tipoVehiculo: string;
+  servicio?: string | null;
   clienteNombre: string;
   clienteDocumento: string;
   valorRTM: number;
@@ -197,14 +198,20 @@ const renderPosReceiptHtml = (payload: PosReceiptPrintPayload): string => {
   const footMarginTop = is58 ? 8 : 10;
   const footLineHeight = is58 ? 1.35 : 1.45;
   const logoMaxHeight = is58 ? 56 : 70;
+  const esPeritajeRecibo = (payload.servicio || '').toLowerCase() === 'peritaje';
   const clienteRows = [
     ['PLACA', payload.placa],
-    ['TIPO', etiquetaTipoVehiculoMayus(payload.tipoVehiculo)],
+    [
+      'TIPO',
+      esPeritajeRecibo
+        ? `PERITAJE · ${etiquetaTipoVehiculoMayus(payload.tipoVehiculo)}`
+        : etiquetaTipoVehiculoMayus(payload.tipoVehiculo),
+    ],
     ['CLIENTE', payload.clienteNombre.toUpperCase()],
     ['DOC', payload.clienteDocumento],
   ];
   const costosRows = [
-    ['RTM', `$${formatCurrency(payload.valorRTM)}`],
+    [esPeritajeRecibo ? 'PERITAJE' : 'RTM', `$${formatCurrency(payload.valorRTM)}`],
     ['SOAT', `$${formatCurrency(payload.comisionSOAT)}`],
     ['TOTAL', `$${formatCurrency(payload.totalCobrado)}`],
   ];
@@ -299,7 +306,7 @@ const renderPosReceiptHtml = (payload: PosReceiptPrintPayload): string => {
     ${nitLine}
     ${direccionLine}
     ${telefonoLine}
-    <div class="sub">RECIBO DE PAGO RTM</div>
+    <div class="sub">${esPeritajeRecibo ? 'RECIBO DE PAGO PERITAJE' : 'RECIBO DE PAGO RTM'}</div>
 
     <div class="hr"></div>
     <div class="section-title">Datos del servicio</div>
@@ -318,7 +325,7 @@ const renderPosReceiptHtml = (payload: PosReceiptPrintPayload): string => {
     <div class="hr"></div>
 
     <div class="foot">
-      La factura electrónica llegará a su correo registrado.<br/>
+      ${esPeritajeRecibo ? '' : 'La factura electrónica llegará a su correo registrado.<br/>'}
       Impreso por ${escapeHtml(payload.nombreCda)}.<br/>
       <span class="foot-brand">CDASOFT.</span>
     </div>
@@ -1284,7 +1291,11 @@ function VehiculosPendientes({
               <div className="mb-3 flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-2xl font-bold tracking-wide text-slate-900 sm:text-3xl">{vehiculo.placa}</p>
-                  <p className="text-sm text-slate-600">{etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}</p>
+                  <p className="text-sm text-slate-600">
+                    {(vehiculo.servicio || '').toLowerCase() === 'peritaje'
+                      ? `Peritaje · ${etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}`
+                      : etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}
+                  </p>
                   {vehiculo.reinspeccion_exenta && (
                     <p className="mt-1 text-xs font-semibold text-emerald-700">
                       Reintento por rechazo inicial · intento {vehiculo.reinspeccion_intento || 2}/3
@@ -1467,6 +1478,7 @@ function ModalCobro({
   // Estado para valor manual de PREVENTIVA
   const [valorPreventiva, setValorPreventiva] = useState<string>('');
   const esPreventiva = vehiculo.tipo_vehiculo === 'preventiva';
+  const esPeritaje = (vehiculo.servicio || '').toLowerCase() === 'peritaje';
   const esReintentoExento = Boolean(vehiculo.reinspeccion_exenta);
   const esPruebaAuditoria = vehiculo.tipo_vehiculo === 'pruebas_auditoria';
   const esCobroExento = esReintentoExento || esPruebaAuditoria;
@@ -1491,7 +1503,7 @@ function ModalCobro({
   // Calcular total a cobrar ajustado
   const calcularTotalAjustado = () => {
     if (esCobroExento) return 0;
-    if (esPreventiva) {
+    if (esPreventiva || esPeritaje) {
       const valorBase = valorPreventivaNum || 0;
       const comision = clientePagaSOAT ? vehiculo.comision_soat : 0;
       return valorBase + comision;
@@ -1518,6 +1530,7 @@ function ModalCobro({
   const modoFactus = factusSettings?.modo === 'factus';
   const preventivaSinFactus = Boolean(tenantUser?.tenant_preventiva_sin_factus);
   const omitirFacturaPreventiva = Boolean(esPreventiva && preventivaSinFactus);
+  const omitirFactura = omitirFacturaPreventiva || esPeritaje;
 
   // Calcular suma del desglose mixto
   const sumaMixto = Object.values(desgloseMixto).reduce((acc, val) => acc + val, 0);
@@ -1528,14 +1541,18 @@ function ModalCobro({
   // Validar registros externos; en modo Factus no se exige número DIAN manual (se emite al confirmar)
   const facturaOk =
     modoFactus ||
-    omitirFacturaPreventiva ||
+    omitirFactura ||
     (!loadingFactusSettings && !!numeroFactura.trim());
   const todosRegistrados =
     esCobroExento ||
     (registros.registrado_runt && registros.registrado_sicov && registros.registrado_indra && facturaOk);
   
   // Validar que si es preventiva, tenga valor
-  const preventivaTieneValor = esCobroExento ? true : (esPreventiva ? valorPreventivaNum > 0 : true);
+  const preventivaTieneValor = esCobroExento
+    ? true
+    : esPreventiva || esPeritaje
+      ? valorPreventivaNum > 0
+      : true;
   
   const canalTransferenciaOk =
     esCobroExento ||
@@ -1579,6 +1596,7 @@ function ModalCobro({
       const { nombreArchivo, blob } = await generarPDFReciboPagoParaEnvio({
         placa: vehiculoCobrado.placa,
         tipoVehiculo: vehiculoCobrado.tipo_vehiculo,
+        servicio: vehiculoCobrado.servicio || undefined,
         marca: vehiculoCobrado.marca,
         modelo: vehiculoCobrado.modelo,
         anoModelo: vehiculoCobrado.ano_modelo,
@@ -1640,6 +1658,7 @@ function ModalCobro({
           telefonoCda: posReceiptSettings.tenant_telefono || null,
           placa: vehiculoCobrado.placa,
           tipoVehiculo: vehiculoCobrado.tipo_vehiculo,
+          servicio: vehiculoCobrado.servicio || undefined,
           clienteNombre: vehiculoCobrado.cliente_nombre,
           clienteDocumento: vehiculoCobrado.cliente_documento,
           valorRTM: vehiculoCobrado.valor_rtm,
@@ -1738,7 +1757,7 @@ function ModalCobro({
       tiene_soat: clientePagaSOAT,
       numero_factura_dian:
         modoFactus || omitirFacturaPreventiva ? undefined : numeroFactura || undefined,
-      valor_preventiva: esPreventiva && !esCobroExento ? valorPreventivaNum : undefined,
+      valor_preventiva: (esPreventiva || esPeritaje) && !esCobroExento ? valorPreventivaNum : undefined,
       desglose_mixto: desgloseParaEnviar,
       canal_transferencia: canalTransferencia || undefined,
       pagador_nombre: pagaOtraPersona ? pagadorNombre.trim() : undefined,
@@ -1876,7 +1895,11 @@ function ModalCobro({
                 </div>
                 <div>
                   <p className="text-slate-600">Tipo</p>
-                  <p className="font-semibold">{etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}</p>
+                  <p className="font-semibold">
+                    {esPeritaje
+                      ? `Peritaje · ${etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}`
+                      : etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}
+                  </p>
                 </div>
                 <div>
                   <p className="text-slate-600">Modelo</p>
@@ -1887,9 +1910,11 @@ function ModalCobro({
 
             {/* Total a Cobrar */}
             <div className="xl:col-span-3 bg-gradient-to-r from-secondary-600 to-secondary-700 text-white rounded-xl p-6 h-full">
-              {esPreventiva && !esCobroExento ? (
+              {(esPreventiva || esPeritaje) && !esCobroExento ? (
                 <div>
-                  <p className="text-sm opacity-90 mb-3">SERVICIO PREVENTIVA - Ingrese el valor</p>
+                  <p className="text-sm opacity-90 mb-3">
+                    {esPeritaje ? 'PERITAJE - Ingrese el valor' : 'SERVICIO PREVENTIVA - Ingrese el valor'}
+                  </p>
                   <div className="bg-white rounded-lg p-4 mb-3">
                     <input
                       type="text"
@@ -2362,7 +2387,9 @@ function ModalCobro({
                 <div>
                   <h4 className="font-bold text-amber-900 flex items-center gap-2">
                     <Receipt className="w-5 h-5" />
-                    {omitirFacturaPreventiva ? (
+                    {esPeritaje ? (
+                      <>Peritaje sin factura electrónica</>
+                    ) : omitirFacturaPreventiva ? (
                       <>Preventiva sin factura electrónica</>
                     ) : modoFactus ? (
                       <>Factura electrónica (Factus)</>
@@ -2373,7 +2400,9 @@ function ModalCobro({
                     )}
                   </h4>
                   <p className="text-xs text-amber-700">
-                    {omitirFacturaPreventiva
+                    {esPeritaje
+                      ? 'El peritaje entra a la caja y no se factura a la DIAN. El recibo lleva un número interno.'
+                      : omitirFacturaPreventiva
                       ? 'Este CDA cobra la preventiva sin emitir factura a la DIAN. Queda un número interno en el recibo.'
                       : modoFactus
                         ? 'Al confirmar el cobro se emitirá la factura en Factus y el número quedará en el recibo.'
@@ -2381,9 +2410,11 @@ function ModalCobro({
                   </p>
                 </div>
               </div>
-              {omitirFacturaPreventiva || modoFactus ? (
+              {omitirFactura || modoFactus ? (
                 <div className="rounded-lg bg-white border border-amber-200 px-4 py-3 text-sm text-amber-900">
-                  {omitirFacturaPreventiva
+                  {esPeritaje
+                    ? 'No debes ingresar número DIAN: el cobro queda como PERITAJE-placa-fecha.'
+                    : omitirFacturaPreventiva
                     ? 'No debes ingresar número DIAN: el cobro queda como PREVENTIVA-placa-fecha.'
                     : 'No debes ingresar número aquí: se generará al confirmar con las credenciales configuradas en Ajustes.'}
                 </div>
@@ -2421,17 +2452,19 @@ function ModalCobro({
               <div className="mt-4 p-3 bg-yellow-50 border-2 border-yellow-200 rounded-lg">
                 <p className="text-sm font-semibold text-yellow-800 flex items-center gap-2">
                   <AlertTriangle className="w-5 h-5" />
-                  {modoFactus || omitirFacturaPreventiva
+                  {modoFactus || omitirFactura
                     ? 'Debes marcar los registros en RUNT, SICOV e INDRA para confirmar el cobro'
                     : 'Debes marcar los 4 registros (incluido número DIAN) para confirmar el cobro'}
                 </p>
               </div>
             )}
-            {esPreventiva && !preventivaTieneValor && (
+            {(esPreventiva || esPeritaje) && !preventivaTieneValor && (
               <div className="mt-4 p-3 bg-red-50 border-2 border-red-200 rounded-lg">
                 <p className="text-sm font-semibold text-red-800 flex items-center gap-2">
                   <AlertTriangle className="w-5 h-5" />
-                  Debes ingresar un valor mayor a $0 para servicio PREVENTIVA
+                  {esPeritaje
+                    ? 'Debes ingresar un valor mayor a $0 para el peritaje'
+                    : 'Debes ingresar un valor mayor a $0 para servicio PREVENTIVA'}
                 </p>
               </div>
             )}
@@ -4966,7 +4999,11 @@ function VehiculosCobradosHoy({
             <div className="flex justify-between items-start mb-3">
               <div>
                 <p className="text-2xl font-bold text-gray-900">{vehiculo.placa}</p>
-                <p className="text-sm text-gray-600">{etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}</p>
+                <p className="text-sm text-gray-600">
+                  {(vehiculo.servicio || '').toLowerCase() === 'peritaje'
+                    ? `Peritaje · ${etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}`
+                    : etiquetaTipoVehiculo(vehiculo.tipo_vehiculo)}
+                </p>
                 {vehiculo.factura_corregida && (
                   <p className="text-xs text-amber-700 mt-1 font-medium">
                     Factura corregida {vehiculo.factura_correccion_factura_original ? `(${vehiculo.factura_correccion_factura_original}` : ''}

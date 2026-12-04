@@ -141,6 +141,7 @@ interface Tramite {
   hora_registro: string;
   placa: string;
   tipo_vehiculo: string;
+  servicio?: string | null;
   cliente: string;
   documento: string;
   valor_rtm: number;
@@ -262,7 +263,7 @@ function esMovimientoElegibleCompactacionMixto(m: Movimiento): boolean {
     m.modulo === 'Caja' &&
     !!m.vehiculo_id &&
     m.es_ingreso &&
-    (m.categoria === 'rtm' || m.categoria === 'comision_soat')
+    (m.categoria === 'rtm' || m.categoria === 'peritaje' || m.categoria === 'comision_soat')
   );
 }
 
@@ -2660,7 +2661,10 @@ export default function ReportesPage() {
                   </tr>
                 )}
                 {movimientosMostrados.map((m: Movimiento) => {
-                  const mostrarDocsCaja = m.modulo === 'Caja' && m.vehiculo_id && m.categoria === 'rtm';
+                  const mostrarDocsCaja =
+                    m.modulo === 'Caja' &&
+                    !!m.vehiculo_id &&
+                    (m.categoria === 'rtm' || m.categoria === 'peritaje');
                   const mostrarComprobanteTesoreriaEgreso =
                     m.modulo === 'Tesorería' && !m.es_ingreso && !m.anulado;
                   const mostrarComprobanteCajaEgresoManual =
@@ -2828,15 +2832,17 @@ export default function ReportesPage() {
                               >
                                 <Receipt className="w-4 h-4" />
                               </button>
-                              <button
-                                type="button"
-                                title="Factura electrónica DIAN — abre en nueva pestaña"
-                                onClick={() => abrirFacturaOficial(m.factura_public_url)}
-                                className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 text-amber-800 disabled:opacity-40"
-                                disabled={!m.factura_public_url}
-                              >
-                                <Landmark className="w-4 h-4" />
-                              </button>
+                              {m.categoria !== 'peritaje' && (
+                                <button
+                                  type="button"
+                                  title="Factura electrónica DIAN — abre en nueva pestaña"
+                                  onClick={() => abrirFacturaOficial(m.factura_public_url)}
+                                  className="inline-flex items-center justify-center p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-amber-50 text-amber-800 disabled:opacity-40"
+                                  disabled={!m.factura_public_url}
+                                >
+                                  <Landmark className="w-4 h-4" />
+                                </button>
+                              )}
                             </>
                           ) : null}
                           {mostrarComprobanteCajaEgresoManual ? (
@@ -2966,7 +2972,11 @@ export default function ReportesPage() {
                     <td className="px-3 py-2">{t.hora_registro}</td>
                     <td className="px-3 py-2 text-slate-600">{t.sede ?? '—'}</td>
                     <td className="px-3 py-2 font-mono">{t.placa}</td>
-                    <td className="px-3 py-2">{etiquetaTipoVehiculo(t.tipo_vehiculo)}</td>
+                    <td className="px-3 py-2">
+                      {(t.servicio || '').toLowerCase() === 'peritaje'
+                        ? `Peritaje · ${etiquetaTipoVehiculo(t.tipo_vehiculo)}`
+                        : etiquetaTipoVehiculo(t.tipo_vehiculo)}
+                    </td>
                     <td className="px-3 py-2">{t.cliente}</td>
                     <td className="px-3 py-2">{t.documento}</td>
                     <td className="px-3 py-2 text-right">{formatCOP(t.valor_rtm)}</td>

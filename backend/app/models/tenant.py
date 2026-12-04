@@ -48,6 +48,8 @@ class Tenant(Base):
     exogena_enabled = Column(Boolean, nullable=False, default=False)
     motocarro_enabled = Column(Boolean, nullable=False, default=False)
     preventiva_sin_factus = Column(Boolean, nullable=False, default=False)
+    # Producto peritaje. Lo enciende CDASoft; el CDA no lo ve ni lo cambia.
+    peritaje_enabled = Column(Boolean, nullable=False, default=False)
     # Etiqueta de la cuenta bancaria principal (Bancolombia, Davivienda, etc.). Vacío = "Cuenta principal".
     cuenta_principal_nombre = Column(String(80), nullable=True)
     sarlaft_mode = Column(String(20), nullable=False, default="manual")
