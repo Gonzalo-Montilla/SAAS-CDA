@@ -17,6 +17,7 @@ export function rolUsaListaSedes(rol?: string | null): boolean {
     rol === 'administrador' ||
     rol === 'cajero' ||
     rol === 'recepcionista' ||
-    rol === 'comercial'
+    rol === 'comercial' ||
+    rol === 'inspector'
   );
 }

@@ -94,6 +94,13 @@ const ROLE_PERMISSION_MATRIX: Array<{
     icon: '📊',
     permisos: 'Reportes: análisis financiero y seguimiento de información contable.',
   },
+  {
+    rol: 'Inspector',
+    colorClass: 'bg-sky-100 text-sky-800',
+    cardClass: 'border-sky-200 bg-gradient-to-br from-sky-50 to-white',
+    icon: '🔎',
+    permisos: 'Consulta lo registrado en recepción. En Calidad y Documentos trabaja el proceso normal.',
+  },
 ];
 
 const validatePasswordPolicy = (password: string): string | null => {
@@ -390,6 +397,7 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       'recepcionista': 'Recepcionista',
       'contador': 'Contador',
       'comercial': 'Comercial',
+      'inspector': 'Inspector',
     };
     return labels[rol] || rol;
   };
@@ -403,6 +411,7 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       'recepcionista': 'bg-green-100 text-green-800',
       'contador': 'bg-purple-100 text-purple-800',
       'comercial': 'bg-cyan-100 text-cyan-800',
+      'inspector': 'bg-sky-100 text-sky-800',
     };
     return colors[rol] || 'bg-slate-100 text-slate-800';
   };
@@ -554,6 +563,7 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
                 <option value="recepcionista">Recepcionista</option>
                 <option value="contador">Contador</option>
                 <option value="comercial">Comercial</option>
+                <option value="inspector">Inspector</option>
               </select>
             </div>
             <div>
@@ -795,6 +805,7 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
                       <option value="recepcionista">Recepcionista</option>
                       {isGerente(tenantAuth?.rol) && <option value="contador">Contador</option>}
                       <option value="comercial">Comercial</option>
+                      <option value="inspector">Inspector</option>
                       {isGerente(tenantAuth?.rol) && (
                         <option value="oficial_cumplimiento">Oficial de Cumplimiento</option>
                       )}
@@ -807,6 +818,7 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
                       {formData.rol === 'recepcionista' && 'Acceso a recepción y registro'}
                       {formData.rol === 'contador' && 'Acceso a reportes y finanzas'}
                       {formData.rol === 'comercial' && 'Acceso a agendamiento y calidad'}
+                      {formData.rol === 'inspector' && 'Ve lo registrado en recepción. En Calidad y Documentos trabaja el proceso normal.'}
                     </p>
                   </div>
 

@@ -149,6 +149,8 @@ class VehiculoEdicion(BaseModel):
     """Edición de vehículo registrado (antes de cobrar)"""
     placa: str = Field(min_length=5, max_length=10)
     tipo_vehiculo: str = Field(default="moto")
+    # None conserva el servicio ya guardado. rtm | peritaje si el operador cambia la casilla.
+    servicio: Optional[str] = None
     marca: Optional[str] = None
     modelo: Optional[str] = None
     ano_modelo: int = Field(ge=1950, le=2030)

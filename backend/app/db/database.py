@@ -804,6 +804,8 @@ def ensure_usuario_roles_schema(db):
         db.execute(text(f"ALTER TYPE {enum_type_name} ADD VALUE IF NOT EXISTS 'OFICIAL_CUMPLIMIENTO'"))
         db.execute(text(f"ALTER TYPE {enum_type_name} ADD VALUE IF NOT EXISTS 'comercial'"))
         db.execute(text(f"ALTER TYPE {enum_type_name} ADD VALUE IF NOT EXISTS 'oficial_cumplimiento'"))
+        db.execute(text(f"ALTER TYPE {enum_type_name} ADD VALUE IF NOT EXISTS 'INSPECTOR'"))
+        db.execute(text(f"ALTER TYPE {enum_type_name} ADD VALUE IF NOT EXISTS 'inspector'"))
 
 
 def ensure_usuario_sucursales_schema(db):

@@ -13,6 +13,24 @@ from app.models.vehiculo import EstadoVehiculo
 from app.utils.rtm_reminders import _rtm_anual_habilitado_por_cierre
 
 
+def test_edicion_acepta_el_servicio_y_no_lo_inventa_si_falta():
+    from app.schemas.vehiculo import VehiculoEdicion
+
+    base = {
+        "placa": "RDP724",
+        "tipo_vehiculo": "liviano_particular",
+        "ano_modelo": 2011,
+        "cliente_nombre": "ANDERSON MADRONERO",
+        "cliente_tipo_documento": "CC",
+        "cliente_documento": "1006998800",
+        "cliente_telefono": "3001234567",
+        "cliente_email": "anderson@example.com",
+    }
+    assert VehiculoEdicion(**base).servicio is None
+    assert VehiculoEdicion(**base, servicio="peritaje").servicio == "peritaje"
+    assert VehiculoEdicion(**base, servicio="rtm").servicio == "rtm"
+
+
 def test_peritaje_no_es_la_palabra_del_tipo():
     assert _es_peritaje("peritaje") is True
     assert _es_peritaje("rtm") is False

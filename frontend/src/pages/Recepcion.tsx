@@ -543,6 +543,7 @@ export default function Recepcion() {
   const tenantUser = user && 'tenant_id' in user ? (user as Usuario) : null;
   const motocarroEnabled = Boolean(tenantUser?.tenant_motocarro_enabled);
   const peritajeEnabled = Boolean(tenantUser?.tenant_peritaje_enabled);
+  const soloConsulta = tenantUser?.rol === 'inspector';
   const { showToast } = useToast();
   const anoActual = new Date().getFullYear();
   const [tarifaCalculada, setTarifaCalculada] = useState<TarifaCalculada | null>(null);
@@ -1444,7 +1445,7 @@ export default function Recepcion() {
   };
 
   const iniciarEdicionDesdeListado = async (vehiculo: any) => {
-    if (cargandoEdicionId) return;
+    if (soloConsulta || cargandoEdicionId) return;
     try {
       setCargandoEdicionId(vehiculo.id);
       const detalle = await vehiculosApi.obtenerPorId(vehiculo.id);
@@ -2663,9 +2664,21 @@ export default function Recepcion() {
   };
 
   return (
-    <Layout title="Módulo de Recepción">
+    <Layout title={soloConsulta ? 'Vehículos registrados' : 'Módulo de Recepción'}>
       {/* Toast ahora es GLOBAL - está en ToastProvider */}
 
+      {soloConsulta ? (
+        <div className="module-hero">
+          <h2 className="module-hero-title">
+            <ClipboardList className="w-8 h-8 text-primary-600" />
+            Vehículos registrados
+          </h2>
+          <p className="module-hero-subtitle">
+            Consulta los ingresos de tu sede. Este rol no registra ni edita.
+          </p>
+        </div>
+      ) : (
+      <>
       <div className="module-hero">
         <h2 className="module-hero-title">
           <ClipboardList className="w-8 h-8 text-primary-600" />
@@ -4088,6 +4101,8 @@ export default function Recepcion() {
           </div>
         </div>
       </div>
+      </>
+      )}
 
       {/* Sección de Vehículos con Filtros y Paginación */}
       <div className="mt-8">
@@ -4331,7 +4346,7 @@ export default function Recepcion() {
                   )}
 
                   {/* Botón editar (solo si estado = registrado) */}
-                  {vehiculo.estado === 'registrado' && (
+                  {!soloConsulta && vehiculo.estado === 'registrado' && (
                     <button
                       type="button"
                       onClick={() => void iniciarEdicionDesdeListado(vehiculo)}

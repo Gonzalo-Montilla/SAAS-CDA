@@ -61,7 +61,7 @@ export interface Usuario {
   tenant_slug?: string;
   email: string;
   nombre_completo: string;
-  rol: 'gerente' | 'administrador' | 'oficial_cumplimiento' | 'cajero' | 'recepcionista' | 'contador' | 'comercial';
+  rol: 'gerente' | 'administrador' | 'oficial_cumplimiento' | 'cajero' | 'recepcionista' | 'contador' | 'comercial' | 'inspector';
   rol_global?: 'owner' | 'finanzas' | 'comercial' | 'soporte';
   activo: boolean;
   created_at: string;

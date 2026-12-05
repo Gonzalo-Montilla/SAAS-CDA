@@ -1,7 +1,7 @@
 """
 Resolución de sede activa (multi-sucursal por tenant).
 Gerente / contador / oficial: todas las sedes activas.
-Administrador, cajero, recepción, comercial: solo sedes de usuario_sucursales.
+Administrador, cajero, recepción, comercial e inspector: solo sedes de usuario_sucursales.
 """
 from __future__ import annotations
 
@@ -55,6 +55,7 @@ def rol_usa_lista_sedes(rol: RolEnum | str | None) -> bool:
         RolEnum.CAJERO,
         RolEnum.RECEPCIONISTA,
         RolEnum.COMERCIAL,
+        RolEnum.INSPECTOR,
     )
 
 

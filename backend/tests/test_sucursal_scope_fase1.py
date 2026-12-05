@@ -38,6 +38,8 @@ def test_roles_ambito_y_lista_sedes():
     assert RolEnum.ADMINISTRADOR not in roles_ambito_marca()
     assert rol_usa_lista_sedes(RolEnum.ADMINISTRADOR) is True
     assert rol_usa_lista_sedes(RolEnum.CAJERO) is True
+    assert rol_usa_lista_sedes(RolEnum.INSPECTOR) is True
+    assert RolEnum.INSPECTOR not in roles_ambito_marca()
     assert rol_usa_lista_sedes(RolEnum.GERENTE) is False
     assert es_gerente(_user(rol=RolEnum.GERENTE)) is True
     assert es_gerente_o_admin(_user(rol=RolEnum.ADMINISTRADOR)) is True

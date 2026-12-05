@@ -15,7 +15,8 @@ type TenantRole =
   | 'cajero'
   | 'recepcionista'
   | 'contador'
-  | 'comercial';
+  | 'comercial'
+  | 'inspector';
 
 const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -155,7 +156,7 @@ function App() {
             <Route
               path="/recepcion"
               element={
-                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'recepcionista']}>
+                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'recepcionista', 'inspector']}>
                   <Recepcion />
                 </ProtectedRoute>
               }
@@ -163,7 +164,7 @@ function App() {
             <Route
               path="/caja"
               element={
-                <ProtectedRoute requiredScope="tenant">
+                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'cajero']}>
                   <Caja />
                 </ProtectedRoute>
               }
@@ -280,7 +281,7 @@ function App() {
             <Route
               path="/calidad"
               element={
-                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'contador', 'comercial']}>
+                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'contador', 'comercial', 'inspector']}>
                   <Calidad />
                 </ProtectedRoute>
               }

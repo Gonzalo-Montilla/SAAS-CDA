@@ -107,7 +107,7 @@ def _query_usuarios_visibles(db: Session, current_user: Usuario):
         return query.filter(sql_false())
     return query.filter(
         Usuario.rol.in_(
-            (RolEnum.ADMINISTRADOR, RolEnum.CAJERO, RolEnum.RECEPCIONISTA, RolEnum.COMERCIAL)
+            (RolEnum.ADMINISTRADOR, RolEnum.CAJERO, RolEnum.RECEPCIONISTA, RolEnum.COMERCIAL, RolEnum.INSPECTOR)
         ),
         or_(
             Usuario.sucursal_id.in_(allowed),

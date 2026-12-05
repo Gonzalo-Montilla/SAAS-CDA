@@ -20,6 +20,7 @@ class RolEnum(str, enum.Enum):
     RECEPCIONISTA = "recepcionista"
     CONTADOR = "contador"
     COMERCIAL = "comercial"
+    INSPECTOR = "inspector"
 
 
 class Usuario(Base):

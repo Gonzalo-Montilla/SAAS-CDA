@@ -234,7 +234,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           
           {/* Módulo Recepción */}
-          {(user?.rol === 'recepcionista' || isGerenteOrAdmin(user?.rol)) && (
+          {(user?.rol === 'recepcionista' || user?.rol === 'inspector' || isGerenteOrAdmin(user?.rol)) && (
             <button
               onClick={() => navigate('/recepcion')}
               className="card-pos text-left group animate-fade-in"
@@ -244,7 +244,9 @@ export default function Dashboard() {
               </div>
               <h3 className="text-xl font-bold text-slate-900 mb-2">Recepción</h3>
               <p className="text-slate-600 text-sm">
-                Registrar vehículos y clientes para inspección RTM
+                {user?.rol === 'inspector'
+                  ? 'Consultar los vehículos registrados de tu sede'
+                  : 'Registrar vehículos y clientes para inspección RTM'}
               </p>
             </button>
           )}
@@ -408,7 +410,7 @@ export default function Dashboard() {
             </button>
           )}
 
-          {(isGerenteOrAdmin(user?.rol) || user?.rol === 'contador' || user?.rol === 'comercial') && (
+          {(isGerenteOrAdmin(user?.rol) || user?.rol === 'contador' || user?.rol === 'comercial' || user?.rol === 'inspector') && (
             <button
               onClick={() => navigate('/calidad')}
               className="card-pos text-left group animate-fade-in animate-delay-200"
