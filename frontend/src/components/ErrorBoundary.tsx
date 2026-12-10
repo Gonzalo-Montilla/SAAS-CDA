@@ -16,29 +16,19 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   static getDerivedStateFromError(error: Error): State {
+    if (error?.message?.includes('removeChild')) {
+      return { hasError: false, message: '' };
+    }
     return { hasError: true, message: error?.message || '' };
   }
 
   componentDidCatch(error: Error) {
-    // Ignorar errores de removeChild específicamente (bug conocido de React 18)
-    if (error?.message?.includes('removeChild')) {
-      // Silenciar completamente - es un bug de React 18, no un error real
-      setTimeout(() => {
-        this.setState({ hasError: false, message: '' });
-      }, 100);
-      return;
-    }
-    // Solo loggear errores reales
+    if (error?.message?.includes('removeChild')) return;
     console.error('Error capturado:', error);
   }
 
   render() {
     if (this.state.hasError) {
-      // El parpadeo de removeChild se apaga solo. Cualquier otro error dejaba
-      // la página en blanco (return null) y el CDA no podía recargar desde la app.
-      if (this.state.message.includes('removeChild')) {
-        return null;
-      }
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
           <div className="max-w-md text-center">

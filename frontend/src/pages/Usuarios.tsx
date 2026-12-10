@@ -9,6 +9,7 @@ import { useToast } from '../contexts/ToastContext';
 import type { Usuario as TenantProfileUser } from '../types';
 import { isGerente, rolUsaListaSedes } from '../utils/roles';
 import { formatDateShort } from '../utils/formatDate';
+import { extractApiErrorMessage } from '../utils/apiError';
 
 interface UsuarioListItem {
   id: string;
@@ -201,9 +202,8 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       resetForm();
       showToast('success', 'Usuario creado', 'El usuario fue creado exitosamente.');
     },
-    onError: (error: any) => {
-      const message = error.response?.data?.detail || 'No fue posible crear el usuario. Intenta nuevamente.';
-      showToast('error', 'Error al crear', message);
+    onError: (error: unknown) => {
+      showToast('error', 'Error al crear', extractApiErrorMessage(error, 'No fue posible crear el usuario. Intenta nuevamente.'));
     },
   });
 
@@ -226,9 +226,8 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       resetForm();
       showToast('success', 'Usuario actualizado', 'Los datos del usuario se actualizaron correctamente.');
     },
-    onError: (error: any) => {
-      const message = error.response?.data?.detail || 'No fue posible actualizar el usuario. Intenta nuevamente.';
-      showToast('error', 'Error al actualizar', message);
+    onError: (error: unknown) => {
+      showToast('error', 'Error al actualizar', extractApiErrorMessage(error, 'No fue posible actualizar el usuario. Intenta nuevamente.'));
     },
   });
 
@@ -243,9 +242,8 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       setPasswordData({ password: '' });
       showToast('success', 'Contraseña actualizada', 'La contraseña del usuario se actualizó correctamente.');
     },
-    onError: (error: any) => {
-      const message = error.response?.data?.detail || 'No fue posible cambiar la contraseña. Intenta nuevamente.';
-      showToast('error', 'Error al cambiar contraseña', message);
+    onError: (error: unknown) => {
+      showToast('error', 'Error al cambiar contraseña', extractApiErrorMessage(error, 'No fue posible cambiar la contraseña. Intenta nuevamente.'));
     },
   });
 
@@ -267,9 +265,8 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
           : `El usuario fue ${activo ? 'activado' : 'desactivado'} correctamente.`
       );
     },
-    onError: (error: any) => {
-      const message = error.response?.data?.detail || 'No fue posible actualizar el estado del usuario.';
-      showToast('error', 'Error al cambiar estado', message);
+    onError: (error: unknown) => {
+      showToast('error', 'Error al cambiar estado', extractApiErrorMessage(error, 'No fue posible actualizar el estado del usuario.'));
     },
   });
 
@@ -284,9 +281,8 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       queryClient.invalidateQueries({ queryKey: ['usuarios-estadisticas'] });
       showToast('success', 'Usuario eliminado', 'El usuario fue eliminado exitosamente.');
     },
-    onError: (error: any) => {
-      const message = error.response?.data?.detail || 'No fue posible eliminar el usuario. Intenta nuevamente.';
-      showToast('error', 'Error al eliminar', message);
+    onError: (error: unknown) => {
+      showToast('error', 'Error al eliminar', extractApiErrorMessage(error, 'No fue posible eliminar el usuario. Intenta nuevamente.'));
     },
   });
 
@@ -445,9 +441,7 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
         {isError && (
           <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
             No se pudo cargar la lista de usuarios.{' '}
-            {(error as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-              (error as Error)?.message ||
-              'Revisa la conexión o vuelve a intentar.'}
+            {extractApiErrorMessage(error, 'Revisa la conexión o vuelve a intentar.')}
           </div>
         )}
 
