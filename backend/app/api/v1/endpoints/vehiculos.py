@@ -27,6 +27,7 @@ from app.core.deps import (
     get_cajero_or_admin,
     get_recepcionista_or_admin,
     get_active_sucursal_id,
+    get_caja_sucursal_id,
 )
 from app.core.sucursal_scope import es_gerente_o_admin
 from app.models.usuario import Usuario
@@ -3681,7 +3682,7 @@ def editar_vehiculo(
 def listar_pendientes(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Listar vehículos pendientes de pago (para Caja).
@@ -3741,7 +3742,7 @@ def notificar_paso_caja(
     vehiculo_id: str,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Notificar por email al cliente para pasar a caja.
@@ -3828,7 +3829,7 @@ async def enviar_recibo_pago_email(
     receipt_file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """Envía por email el recibo PDF generado en caja para el vehículo indicado."""
     vehiculo = _filtro_vehiculo_sede(
@@ -3942,7 +3943,7 @@ def cobrar_vehiculo(
     cobro_data: VehiculoCobro,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Cobrar vehículo (Caja)
@@ -4564,7 +4565,7 @@ def sarlaft_followup_despues_cobro(
     vehiculo_id: UUID,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """El cajero pregunta si las listas nacionales ya respondieron después del cobro."""
     vehiculo = (
@@ -5125,7 +5126,7 @@ def venta_solo_soat(
     venta_data: VentaSOAT,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Venta solo de comisión SOAT (sin revisión técnica)
@@ -5248,7 +5249,7 @@ def venta_solo_soat(
 def listar_cobrados_hoy(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Listar vehículos cobrados hoy (día Colombia) en la sede activa.
@@ -5339,7 +5340,7 @@ def listar_cobrados_recientes(
     dias: int = Query(default=FACTURA_CORRECCION_VENTANA_DIAS, ge=1, le=MAX_COBRADOS_RECIENTES_DIAS),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Lista cobros recientes por ventana en días calendario Colombia.
@@ -5513,7 +5514,7 @@ def cambiar_metodo_pago(
     request: Request,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Cambiar método de pago de un vehículo ya cobrado.

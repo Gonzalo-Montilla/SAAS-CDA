@@ -42,6 +42,7 @@ from app.schemas.usuario import (
     UsuarioResponse,
     SucursalBasica,
 )
+from app.core.modulos_extra import listar_modulos_extra, modulos_sumados
 from app.services.recaudo import nombre_cuenta_principal
 from app.services.tenant_billing_state import (
     billing_gate_for_demo_tenant,
@@ -333,6 +334,7 @@ def get_current_user_info(
         rol=rol_str,
         activo=bool(current_user.activo),
         created_at=current_user.created_at,
+        modulos_extra=modulos_sumados(current_user.rol, listar_modulos_extra(db, current_user.id)),
         sucursal_id=current_user.sucursal_id,
         active_sucursal_id=active_sid,
         sucursales=sucursales_out,

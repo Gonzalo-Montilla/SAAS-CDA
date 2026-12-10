@@ -41,6 +41,7 @@ const AgendarPublico = lazy(() => import('./pages/AgendarPublico'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const SaaSBackoffice = lazy(() => import('./pages/SaaSBackoffice'));
 const Suscripcion = lazy(() => import('./pages/Suscripcion'));
+const LegalDocument = lazy(() => import('./pages/LegalDocument'));
 
 const queryClient = new QueryClient();
 
@@ -58,6 +59,7 @@ function ProtectedRoute({
   children,
   requiredScope,
   requiredTenantRoles,
+  extraModulo,
   requireNominaEnabled,
   requireExogenaEnabled,
   requireSarlaftEnabled,
@@ -65,6 +67,8 @@ function ProtectedRoute({
   children: ReactNode;
   requiredScope?: AuthScope;
   requiredTenantRoles?: TenantRole[];
+  /** Si el rol no entra, sí entra quien tenga este módulo sumado. */
+  extraModulo?: 'recepcion' | 'caja' | 'agendamiento' | 'calidad' | 'reportes';
   requireNominaEnabled?: boolean;
   requireExogenaEnabled?: boolean;
   requireSarlaftEnabled?: boolean;
@@ -93,7 +97,10 @@ function ProtectedRoute({
 
   if (requiredScope === 'tenant' && requiredTenantRoles && requiredTenantRoles.length > 0) {
     const tenantRole = (user as { rol?: TenantRole } | null)?.rol;
-    if (!tenantRole || !requiredTenantRoles.includes(tenantRole)) {
+    const extras = (user as { modulos_extra?: string[] } | null)?.modulos_extra ?? [];
+    const okRole = Boolean(tenantRole && requiredTenantRoles.includes(tenantRole));
+    const okExtra = Boolean(extraModulo && extras.includes(extraModulo));
+    if (!okRole && !okExtra) {
       return <Navigate to="/dashboard" replace />;
     }
   }
@@ -156,7 +163,7 @@ function App() {
             <Route
               path="/recepcion"
               element={
-                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'recepcionista', 'inspector']}>
+                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'recepcionista', 'inspector']} extraModulo="recepcion">
                   <Recepcion />
                 </ProtectedRoute>
               }
@@ -164,7 +171,7 @@ function App() {
             <Route
               path="/caja"
               element={
-                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'cajero']}>
+                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'cajero']} extraModulo="caja">
                   <Caja />
                 </ProtectedRoute>
               }
@@ -196,7 +203,7 @@ function App() {
             <Route
               path="/reportes"
               element={
-                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'contador']}>
+                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'contador']} extraModulo="reportes">
                   <Reportes />
                 </ProtectedRoute>
               }
@@ -213,7 +220,7 @@ function App() {
             <Route
               path="/agendamiento"
               element={
-                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'recepcionista', 'comercial']}>
+                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'recepcionista', 'comercial']} extraModulo="agendamiento">
                   <Agendamiento />
                 </ProtectedRoute>
               }
@@ -281,7 +288,7 @@ function App() {
             <Route
               path="/calidad"
               element={
-                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'contador', 'comercial', 'inspector']}>
+                <ProtectedRoute requiredScope="tenant" requiredTenantRoles={['gerente', 'administrador', 'contador', 'comercial', 'inspector']} extraModulo="calidad">
                   <Calidad />
                 </ProtectedRoute>
               }
@@ -308,6 +315,9 @@ function App() {
                   path="/sarlaft/verificar/:tenantSlug/:certificateCode"
                   element={<SarlaftVerificarPublico />}
                 />
+                <Route path="/terminos" element={<LegalDocument docId="terminos" />} />
+                <Route path="/politica-de-datos" element={<LegalDocument docId="politica-de-datos" />} />
+                <Route path="/aviso-de-privacidad" element={<LegalDocument docId="aviso-de-privacidad" />} />
                 <Route path="/:tenantSlug" element={<Login />} />
                 <Route path="/" element={<HomeRedirect />} />
                   </Routes>

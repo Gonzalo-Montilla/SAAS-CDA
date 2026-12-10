@@ -55,6 +55,7 @@ from app.services.factus_tenant_settings import (
     row_to_out,
     run_test_connection,
 )
+from app.services.licencia_correo import enviar_correo_licencia, plan_es_pago
 from app.utils.email import enviar_email_con_adjuntos, generar_email_recibo_pago_saas
 from app.utils.saas_billing_receipts import build_saas_payment_receipt_pdf
 from app.utils.tenant_logo import normalize_external_logo_url, save_tenant_logo_upload
@@ -1514,6 +1515,7 @@ def register_tenant_payment(
 
     paid_at = as_naive_utc(payload.paid_at) or datetime.now(timezone.utc).replace(tzinfo=None)
     plan_code = (tenant.plan_actual or "demo").strip().lower()
+    es_primera_licencia = tenant.last_payment_at is None
     plan = PLAN_DEFINITIONS.get(plan_code, PLAN_DEFINITIONS["demo"])
     cycle_days = int(tenant.billing_cycle_days or plan.get("duration_days") or 30)
     next_billing_at = period_end_after_payment(paid_at, tenant.next_billing_at, cycle_days)
@@ -1576,7 +1578,19 @@ def register_tenant_payment(
     receipt_download_url = f"{settings.BACKEND_PUBLIC_BASE_URL.rstrip('/')}/api/v1/saas/auth/billing/payments/{payment_log.id}/receipt"
 
     receipt_email_sent = False
-    if tenant.correo_electronico:
+    if tenant.correo_electronico and plan_es_pago(plan_code):
+        receipt_email_sent = enviar_correo_licencia(
+            tenant=tenant,
+            plan_code=plan_code,
+            sedes=int(tenant.sedes_totales or 1),
+            inicio=paid_at,
+            fin=next_billing_at,
+            duracion_dias=cycle_days,
+            es_primera=es_primera_licencia,
+            incluye_recibo=True,
+            adjuntos_extra=[(receipt_filename, receipt_pdf, "application/pdf")],
+        )
+    elif tenant.correo_electronico:
         email_html = generar_email_recibo_pago_saas(
             nombre_cda=tenant.nombre_comercial,
             referencia=comprobante_referencia,
@@ -1795,20 +1809,38 @@ def resend_payment_receipt_email(
         actor_email=payment_log.usuario_email,
     )
     receipt_filename = f"recibo_saas_{reference}.pdf"
-    email_html = generar_email_recibo_pago_saas(
-        nombre_cda=tenant.nombre_comercial,
-        referencia=reference,
-        monto=amount,
-        fecha_pago=paid_at.strftime("%Y-%m-%d %H:%M:%S"),
-        proximo_cobro=next_billing_at.strftime("%Y-%m-%d") if next_billing_at else "-",
+    plan_code_reenvio = str(meta.get("plan_code") or tenant.plan_actual or "demo").strip().lower()
+    fin_reenvio = next_billing_at or (paid_at + timedelta(days=period_days))
+    es_primera_reenvio = not (
+        tenant.last_payment_at and paid_at and tenant.last_payment_at > paid_at + timedelta(minutes=2)
     )
-
-    sent = enviar_email_con_adjuntos(
-        destinatario=tenant.correo_electronico,
-        asunto=f"{tenant.nombre_comercial} - Reenvío recibo de pago {reference}",
-        cuerpo_html=email_html,
-        adjuntos=[(receipt_filename, receipt_pdf, "application/pdf")],
-    )
+    if plan_es_pago(plan_code_reenvio):
+        sent = enviar_correo_licencia(
+            tenant=tenant,
+            plan_code=plan_code_reenvio,
+            sedes=sedes_totales,
+            inicio=paid_at,
+            fin=fin_reenvio,
+            duracion_dias=period_days,
+            es_primera=es_primera_reenvio,
+            incluye_recibo=True,
+            adjuntos_extra=[(receipt_filename, receipt_pdf, "application/pdf")],
+            reenvio=True,
+        )
+    else:
+        email_html = generar_email_recibo_pago_saas(
+            nombre_cda=tenant.nombre_comercial,
+            referencia=reference,
+            monto=amount,
+            fecha_pago=paid_at.strftime("%Y-%m-%d %H:%M:%S"),
+            proximo_cobro=fin_reenvio.strftime("%Y-%m-%d"),
+        )
+        sent = enviar_email_con_adjuntos(
+            destinatario=tenant.correo_electronico,
+            asunto=f"{tenant.nombre_comercial} - Reenvío recibo de pago {reference}",
+            cuerpo_html=email_html,
+            adjuntos=[(receipt_filename, receipt_pdf, "application/pdf")],
+        )
     if not sent:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="No se pudo reenviar el recibo por correo")
     return {"message": "Recibo reenviado exitosamente", "sent": True}

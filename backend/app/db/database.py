@@ -808,6 +808,30 @@ def ensure_usuario_roles_schema(db):
         db.execute(text(f"ALTER TYPE {enum_type_name} ADD VALUE IF NOT EXISTS 'inspector'"))
 
 
+def ensure_usuario_modulos_extra_schema(db):
+    """Módulos sumados al rol. Vacía = el usuario entra solo a lo de su oficio."""
+    db.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS usuario_modulos_extra (
+                id UUID PRIMARY KEY,
+                usuario_id UUID NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+                modulo VARCHAR(32) NOT NULL,
+                created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+    )
+    db.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ux_usuario_modulo_extra ON usuario_modulos_extra (usuario_id, modulo)"
+        )
+    )
+    db.execute(
+        text("CREATE INDEX IF NOT EXISTS ix_usuario_modulos_extra_usuario_id ON usuario_modulos_extra (usuario_id)")
+    )
+
+
 def ensure_usuario_sucursales_schema(db):
     """Lista de sedes por usuario + dueños actuales (administrador) → gerente."""
     import uuid as uuid_lib
@@ -3363,6 +3387,7 @@ def init_db():
         ensure_rtm_reminders_schema(db)
         ensure_sucursales_schema(db)
         ensure_usuario_sucursales_schema(db)
+        ensure_usuario_modulos_extra_schema(db)
         ensure_tesoreria_anulacion_y_enum(db)
         ensure_movimiento_caja_anulacion_schema(db)
         ensure_recaudo_schema(db)

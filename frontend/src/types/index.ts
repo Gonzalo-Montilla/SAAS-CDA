@@ -62,6 +62,8 @@ export interface Usuario {
   email: string;
   nombre_completo: string;
   rol: 'gerente' | 'administrador' | 'oficial_cumplimiento' | 'cajero' | 'recepcionista' | 'contador' | 'comercial' | 'inspector';
+  /** Módulos sumados al rol. Vacío si la creación fue normal. */
+  modulos_extra?: string[];
   rol_global?: 'owner' | 'finanzas' | 'comercial' | 'soporte';
   activo: boolean;
   created_at: string;

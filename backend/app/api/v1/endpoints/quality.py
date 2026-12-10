@@ -19,7 +19,12 @@ from app.api.v1.endpoints.vehiculos import (
     _es_servicio_preventiva,
 )
 from app.core.config import settings
-from app.core.deps import get_active_sucursal_id, get_current_user, get_db
+from app.core.deps import (
+    get_active_sucursal_id,
+    get_db,
+    require_acceso_calidad,
+    require_calidad_o_agendamiento,
+)
 from app.models.audit_log import AuditAction, AuditLog
 from app.models.quality import QualitySurveyInvite, QualitySurveyResponse
 from app.models.rtm_reminder import RTMRenewalReminder
@@ -765,7 +770,7 @@ def _require_logo_calidad_admin(user: Usuario) -> None:
 @router.get("/logo-calidad", response_model=QualityTenantLogoResponse)
 def get_quality_logo_config(
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
 ):
     tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
     if not tenant:
@@ -783,7 +788,7 @@ def upsert_quality_logo_config(
     logo_file: UploadFile | None = File(default=None),
     formato_prerevision_version: str | None = Form(default=None),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
 ):
     _require_logo_calidad_admin(current_user)
     tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
@@ -824,7 +829,7 @@ def upsert_quality_logo_config(
 @router.delete("/logo-calidad", response_model=QualityTenantLogoResponse)
 def clear_quality_logo_config(
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
 ):
     _require_logo_calidad_admin(current_user)
     tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
@@ -844,7 +849,7 @@ def clear_quality_logo_config(
 @router.post("/process-pending")
 def process_pending_quality_invites(
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
 ):
     # Acción manual del módulo Calidad: forzar envío inmediato de pendientes.
     sent = process_due_quality_invites(db, tenant_id=current_user.tenant_id, limit=100, force_send=True)
@@ -855,7 +860,7 @@ def process_pending_quality_invites(
 def get_quality_summary(
     sucursal_id: str | None = Query(default=None, description="Filtrar por sede (gerente/contador)"),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
     active_sucursal_id: uuid.UUID = Depends(get_active_sucursal_id),
 ):
     process_due_quality_invites(db, tenant_id=current_user.tenant_id, limit=100)
@@ -942,7 +947,7 @@ def get_quality_satisfaction(
     skip: int = Query(default=0, ge=0, le=500_000),
     limit: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
     active_sucursal_id: uuid.UUID = Depends(get_active_sucursal_id),
 ):
     """
@@ -1116,7 +1121,7 @@ def list_quality_invites(
     skip: int = Query(default=0, ge=0, le=500_000),
     limit: int = Query(default=25, ge=1, le=100),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
     active_sucursal_id: uuid.UUID = Depends(get_active_sucursal_id),
 ):
     process_due_quality_invites(db, tenant_id=current_user.tenant_id, limit=100)
@@ -1196,7 +1201,7 @@ def list_quality_invites(
 def get_quality_invite_detail(
     invite_id: str,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
     active_sucursal_id: uuid.UUID = Depends(get_active_sucursal_id),
 ):
     invite = (
@@ -1306,7 +1311,7 @@ def submit_in_person_quality_survey(
     invite_id: str,
     payload: QualityPublicSurveySubmitRequest,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
     active_sucursal_id: uuid.UUID = Depends(get_active_sucursal_id),
 ):
     """Registra la encuesta en el CDA; anula el envío automático por correo si aún no se había enviado."""
@@ -1356,7 +1361,7 @@ def mark_certificate_delivered(
     invite_id: str,
     payload: MarkCertificateDeliveredRequest,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
     active_sucursal_id: uuid.UUID = Depends(get_active_sucursal_id),
 ):
     try:
@@ -1527,7 +1532,7 @@ def corregir_cierre_resultado(
     payload: CorrectInspectionResultRequest,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
     active_sucursal_id: uuid.UUID = Depends(get_active_sucursal_id),
 ):
     if current_user.rol not in (RolEnum.GERENTE, RolEnum.ADMINISTRADOR):
@@ -1715,7 +1720,7 @@ def corregir_cierre_resultado(
 def get_rtm_reminders_summary(
     days_window: int = 30,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
 ):
     if days_window not in RTM_DAYS_WINDOWS:
         days_window = 30
@@ -1758,7 +1763,7 @@ def list_rtm_reminders(
     commercial_status: str | None = None,
     search: str | None = None,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
 ):
     if days_window not in RTM_DAYS_WINDOWS:
         days_window = 30
@@ -1804,7 +1809,7 @@ def update_rtm_reminder_commercial(
     reminder_id: str,
     payload: RTMReminderCommercialUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
 ):
     reminder = (
         db.query(RTMRenewalReminder)
@@ -1842,7 +1847,7 @@ def update_rtm_reminder_commercial(
 def send_rtm_reminder_now(
     reminder_id: str,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
 ):
     reminder = (
         db.query(RTMRenewalReminder)
@@ -1931,7 +1936,7 @@ def send_rtm_reminder_now(
 @router.post("/rtm-reminders/process")
 def process_pending_rtm_reminders(
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_acceso_calidad),
 ):
     processed = process_due_rtm_renewal_reminders(db, tenant_id=current_user.tenant_id, limit=200)
     return {"processed": processed}
@@ -1942,7 +1947,7 @@ def touch_rtm_management(
     reminder_id: str,
     payload: RTMReminderTouchManagementRequest,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_current_user),
+    current_user: Usuario = Depends(require_calidad_o_agendamiento),
 ):
     reminder = (
         db.query(RTMRenewalReminder)

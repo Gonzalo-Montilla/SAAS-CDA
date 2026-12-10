@@ -1,6 +1,7 @@
 import { useAuth } from '../contexts/AuthContext';
 import { useBrand } from '../contexts/BrandContext';
 import { useNavigate } from 'react-router-dom';
+import LegalLinks from './LegalLinks';
 import { Home, LogOut, User } from 'lucide-react';
 import BranchSelector from './BranchSelector';
 import BranchGateModal from './BranchGateModal';
@@ -76,6 +77,9 @@ export default function Layout({ children, title }: LayoutProps) {
       <main className="app-main">
         {children}
       </main>
+      <footer className="px-4 py-3 text-center text-[11px] text-slate-500">
+        <LegalLinks />
+      </footer>
     </div>
   );
 }

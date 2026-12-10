@@ -67,3 +67,14 @@ class UsuarioSucursal(Base):
 
     usuario = relationship("Usuario", back_populates="sucursales_asignadas")
     sucursal = relationship("Sucursal")
+
+
+class UsuarioModuloExtra(Base):
+    """Módulo que el usuario abre además de lo que ya trae su rol."""
+    __tablename__ = "usuario_modulos_extra"
+    __table_args__ = (UniqueConstraint("usuario_id", "modulo", name="ux_usuario_modulo_extra"),)
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    usuario_id = Column(UUID(as_uuid=True), ForeignKey("usuarios.id", ondelete="CASCADE"), nullable=False, index=True)
+    modulo = Column(String(32), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)

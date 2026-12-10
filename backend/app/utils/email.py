@@ -646,6 +646,75 @@ def generar_email_recibo_pago_saas(
     )
 
 
+def generar_email_licencia_cdasoft(
+    *,
+    nombre_saludo: str,
+    nombre_cda: str,
+    plan: str,
+    vigencia: str,
+    sedes: str,
+    valor: str,
+    es_primera: bool,
+    incluye_recibo: bool,
+) -> str:
+    """Correo al activar o renovar una licencia paga. El contrato va en el PDF adjunto."""
+    saludo = html.escape(nombre_saludo or "")
+    cda = html.escape(_display_cda(nombre_cda))
+    plan_s = html.escape(plan)
+    vigencia_s = html.escape(vigencia)
+    sedes_s = html.escape(sedes)
+    valor_s = html.escape(valor)
+    if es_primera:
+        apertura = (
+            f"¡Qué gusto saludarte! Te damos la bienvenida a CDASOFT y te confirmamos que "
+            f"la licencia de <strong>{cda}</strong> ya se encuentra activa y lista para operar."
+        )
+    else:
+        apertura = (
+            f"Te confirmamos que la licencia de <strong>{cda}</strong> fue renovada y sigue activa."
+        )
+    if incluye_recibo:
+        adjunto = (
+            "Adjuntos a este mensaje van el Contrato de Licenciamiento, Confidencialidad (NDA) y "
+            "Encargo de Tratamiento de Datos Personales de este periodo y el recibo de pago. "
+            "Al realizar el pago y activar la licencia, el CDA acepta los términos de dicho contrato."
+        )
+    else:
+        adjunto = (
+            "Adjunto a este mensaje encontrarás el Contrato de Licenciamiento, Confidencialidad (NDA) y "
+            "Encargo de Tratamiento de Datos Personales correspondiente a este periodo, con el cual "
+            "respaldamos la privacidad y exclusividad de la información de tu CDA y de tus clientes. "
+            "Al realizar el pago y activar la licencia, el CDA acepta los términos de dicho contrato. "
+            "Tu factura electrónica se enviará por separado a través de los canales correspondientes."
+        )
+    hola = f"Hola {saludo}," if saludo else "Hola,"
+    body_html = f"""
+    <p>{hola}</p>
+    <p>{apertura}</p>
+    <p>A continuación, te compartimos el resumen ejecutivo de tu plan para este periodo:</p>
+    <div class="highlight">
+        <p style="margin:0 0 6px 0;"><strong>Plan:</strong> {plan_s}</p>
+        <p style="margin:0 0 6px 0;"><strong>Vigencia:</strong> {vigencia_s}</p>
+        <p style="margin:0 0 6px 0;"><strong>Sedes habilitadas:</strong> {sedes_s}</p>
+        <p style="margin:0;"><strong>Valor del periodo:</strong> {valor_s}</p>
+    </div>
+    <p>{adjunto}</p>
+    <p>
+        Te recomendamos conservar este correo y el documento PDF adjunto como soporte administrativo
+        y de cumplimiento. Si necesitas apoyo o acompañamiento en tu operación, escríbenos directamente
+        a <a href="mailto:gerencia@prometheustech.com.co">gerencia@prometheustech.com.co</a>;
+        será un gusto atenderte.
+    </p>
+    <p>Un saludo cordial,</p>
+    <p><strong>PROMETHEUS TECH S.A.S.</strong><br/>CDASOFT</p>
+    """
+    return _render_email_corporativo(
+        title=f"Licencia {plan_s} - {cda}",
+        body_html=body_html,
+        label="Licencia CDASOFT",
+    )
+
+
 def generar_email_encuesta_calidad_cliente(
     nombre_cda: str,
     nombre_cliente: str,

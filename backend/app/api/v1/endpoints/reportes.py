@@ -15,8 +15,14 @@ from uuid import UUID
 import uuid
 from app.core.config import settings
 from app.core.timezone_utils import get_app_timezone, zoneinfo_from_name
-from app.core.deps import get_db, get_contador_or_admin
-from app.core.sucursal_scope import resolve_reporte_sucursal_id, get_principal_sucursal_id
+from app.core.deps import get_db, get_reportes_acceso
+from app.core.modulos_extra import reporte_extra_limita_sede
+from app.core.sucursal_scope import (
+    assigned_sucursal_ids,
+    get_principal_sucursal_id,
+    resolve_active_sucursal_id,
+    resolve_reporte_sucursal_id,
+)
 from app.models.usuario import Usuario
 from app.models.caja import MovimientoCaja, Caja, EstadoCaja
 from app.models.tesoreria import MovimientoTesoreria, TipoMovimientoTesoreria, CategoriaEgresoTesoreria
@@ -340,7 +346,7 @@ def obtener_dashboard_general(
     sucursal_id: Optional[UUID] = Query(None, description="Filtrar por sede (admin/contador)"),
     consolidar_todas: bool = Query(False, description="Incluir todas las sedes"),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Dashboard General del CDA - Consolidado de todos los módulos.
@@ -473,13 +479,39 @@ def obtener_dashboard_general(
     }
 
 
+def _sedes_visibles_en_comparativo(db: Session, user: Usuario, request: Request) -> list:
+    """Quien entra a Reportes por un módulo extra no ve el ranking de toda la marca."""
+    q = db.query(Sucursal).filter(Sucursal.tenant_id == user.tenant_id, Sucursal.activa.is_(True))
+    if not reporte_extra_limita_sede(user.rol):
+        return q.all()
+    ids = assigned_sucursal_ids(db, user)
+    if not ids and user.sucursal_id:
+        ids = [user.sucursal_id]
+    if not ids:
+        payload = getattr(request.state, "tenant_jwt_payload", None) or {}
+        ids = [resolve_active_sucursal_id(db, user, payload if isinstance(payload, dict) else {})]
+    return q.filter(Sucursal.id.in_(ids)).all()
+
+
+def _extra_puede_ver_sede_reporte(db: Session, user: Usuario, sucursal_id: Optional[UUID]) -> bool:
+    if not reporte_extra_limita_sede(user.rol):
+        return True
+    if sucursal_id is None:
+        return False
+    permitidas = set(assigned_sucursal_ids(db, user))
+    if user.sucursal_id:
+        permitidas.add(user.sucursal_id)
+    return sucursal_id in permitidas
+
+
 @router.get("/comparativo-sedes")
 def comparativo_sedes(
+    request: Request,
     fecha: Optional[date] = Query(None, description="Día de referencia (default: hoy Colombia)"),
     fecha_inicio: Optional[date] = Query(None),
     fecha_fin: Optional[date] = Query(None),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Ranking simple por sede: trámites registrados e ingresos (caja+tesorería) en el día o rango.
@@ -494,7 +526,7 @@ def comparativo_sedes(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     tid = current_user.tenant_id
 
-    sedes = db.query(Sucursal).filter(Sucursal.tenant_id == tid, Sucursal.activa.is_(True)).all()
+    sedes = _sedes_visibles_en_comparativo(db, current_user, request)
     filas = []
     for s in sedes:
         sid = s.id
@@ -561,7 +593,7 @@ def obtener_dashboard_operativo(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Dashboard operativo:
@@ -729,7 +761,7 @@ def obtener_movimientos_detallados(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Lista detallada de todos los movimientos del día o rango (Caja + Tesorería)
@@ -1207,7 +1239,7 @@ def obtener_provisiones_iva(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Reporte de provisión de IVA causado por ventas en el periodo.
@@ -1312,7 +1344,7 @@ def marcar_provisiones_iva_rango(
     request: Request,
     body: ProvisionIvaMarcarRangoIn,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Marca como provisionadas las ventas del rango consultado.
@@ -1416,7 +1448,7 @@ def obtener_desglose_conceptos(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Desglose de ingresos y egresos por concepto/categoría
@@ -1541,7 +1573,7 @@ def obtener_desglose_medios_pago(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Desglose de movimientos por medio de pago
@@ -1639,7 +1671,7 @@ def obtener_tramites_detallados(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Lista detallada de todos los trámites del día o rango con valores
@@ -1799,7 +1831,7 @@ def obtener_resumen_mensual(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Resumen mensual consolidado
@@ -1955,7 +1987,7 @@ def obtener_agendamiento_metricas(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     KPIs de citas del tenant. Día/rango en America/Bogota.
@@ -2113,7 +2145,7 @@ def listar_cierres_caja_reporte(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Historial de cierres de caja por cajero para auditoría gerencial.
@@ -2247,7 +2279,7 @@ def cxc_general_por_cliente(
     consolidar_todas: bool = Query(False),
     limit: int = Query(500, ge=1, le=2000),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Cartera operativa por cliente: trámites registrados y aún no pagados al corte.
@@ -2442,7 +2474,7 @@ def cxc_cliente_detalle(
     consolidar_todas: bool = Query(False),
     limit: int = Query(200, ge=1, le=1000),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     payload = getattr(request.state, "tenant_jwt_payload", None) or {}
     scope_sid = resolve_reporte_sucursal_id(
@@ -2549,7 +2581,7 @@ def cxp_general_por_proveedor(
     consolidar_todas: bool = Query(False),
     limit: int = Query(500, ge=1, le=2000),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Reporte operativo de CxP por proveedor, basado en egresos de tesorería:
@@ -2776,7 +2808,7 @@ def ventas_por_vendedor(
     consolidar_todas: bool = Query(False),
     limit: int = Query(300, ge=1, le=2000),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Ventas por vendedor/cajero, agrupadas por usuario de cobro.
@@ -2961,7 +2993,7 @@ def ventas_por_sucursal(
     consolidar_todas: bool = Query(False),
     limit: int = Query(100, ge=1, le=1000),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Ventas por sucursal (centro operativo), con total vendido y ticket promedio.
@@ -3131,7 +3163,7 @@ def estado_situacion_gerencial(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Estado de situación financiera gerencial preliminar (uso interno):
@@ -3273,7 +3305,7 @@ def balance_prueba_gerencial(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Balance de prueba gerencial preliminar (interno), armado desde movimientos reales
@@ -3478,7 +3510,7 @@ def balance_prueba_tercero_gerencial(
     consolidar_todas: bool = Query(False),
     limit: int = Query(2000, ge=1, le=20000),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Balance de prueba por tercero (gerencial preliminar):
@@ -3786,7 +3818,7 @@ def estado_resultado_gerencial(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Estado de resultado integral gerencial preliminar (uso interno).
@@ -3991,7 +4023,7 @@ def gastos_periodo(
     consolidar_todas: bool = Query(False),
     limit: int = Query(2000, ge=1, le=5000),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Detalle de gastos/egresos del periodo (caja + tesorería) para el módulo Contador.
@@ -4192,7 +4224,7 @@ def descargar_factura_soporte_gasto(
     origen: str,
     movimiento_id: UUID,
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Contador: ve/descarga la factura de compra adjunta al egreso
@@ -4212,7 +4244,7 @@ def descargar_factura_soporte_gasto(
             )
             .first()
         )
-        if not mov:
+        if not mov or not _extra_puede_ver_sede_reporte(db, current_user, mov.sucursal_id):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Egreso no encontrado")
         relpath = mov.factura_soporte_relpath
         nombre = mov.factura_soporte_nombre
@@ -4226,7 +4258,12 @@ def descargar_factura_soporte_gasto(
             )
             .first()
         )
-        if not mov:
+        caja = (
+            db.query(Caja).filter(Caja.id == mov.caja_id, Caja.tenant_id == tid).first()
+            if mov
+            else None
+        )
+        if not mov or not caja or not _extra_puede_ver_sede_reporte(db, current_user, caja.sucursal_id):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Egreso no encontrado")
         relpath = getattr(mov, "factura_soporte_relpath", None)
         nombre = getattr(mov, "factura_soporte_nombre", None)
@@ -4267,7 +4304,7 @@ def cierre_periodo_resumen(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """Checklist calculado + conciliación rápida para el panel Contador."""
     try:
@@ -4498,7 +4535,7 @@ def estado_flujo_efectivo_gerencial(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Estado de flujo de efectivo gerencial preliminar (método directo simplificado).
@@ -4722,7 +4759,7 @@ def estado_cambios_patrimonio_gerencial(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Estado de cambios en el patrimonio gerencial preliminar (uso interno).
@@ -4954,7 +4991,7 @@ def listar_facturacion_contingencia(
     sucursal_id: Optional[UUID] = Query(None),
     consolidar_todas: bool = Query(False),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     payload = getattr(request.state, "tenant_jwt_payload", None) or {}
     scope_sid = resolve_reporte_sucursal_id(
@@ -5046,7 +5083,7 @@ def emitir_factura_contingencia(
     request: Request,
     sucursal_id: Optional[UUID] = Query(None),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     payload = getattr(request.state, "tenant_jwt_payload", None) or {}
     scope_sid = resolve_reporte_sucursal_id(
@@ -5184,7 +5221,7 @@ def marcar_factura_contingencia_regularizada(
     request: Request,
     sucursal_id: Optional[UUID] = Query(None),
     db: Session = Depends(get_db),
-    current_user: Usuario = Depends(get_contador_or_admin),
+    current_user: Usuario = Depends(get_reportes_acceso),
 ):
     """
     Quita un cobro de la bandeja de contingencia cuando la FE ya se emitió/validó

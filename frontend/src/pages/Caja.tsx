@@ -447,6 +447,8 @@ export default function CajaPage() {
 
   // Si hay error obteniendo caja
   if (errorCaja) {
+    const statusCaja = (errorCaja as { response?: { status?: number } })?.response?.status;
+    const detalleCaja = statusCaja === 403 ? extractApiErrorMessage(errorCaja, '') : '';
     return (
       <Layout title="Módulo de Caja">
         <div className="card-pos text-center">
@@ -454,10 +456,10 @@ export default function CajaPage() {
             <AlertTriangle className="w-20 h-20 text-red-500" />
           </div>
           <h3 className="text-2xl font-bold text-gray-900 mb-2">
-            No fue posible conectar con el servidor
+            {detalleCaja ? 'Esta sede no está en tu caja' : 'No fue posible conectar con el servidor'}
           </h3>
           <p className="text-gray-600 mb-4">
-            No fue posible verificar el estado de la caja
+            {detalleCaja || 'No fue posible verificar el estado de la caja'}
           </p>
           <button
             onClick={() => queryClient.invalidateQueries({ queryKey: ['caja-activa'] })}

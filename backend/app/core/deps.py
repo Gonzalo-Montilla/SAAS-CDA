@@ -10,7 +10,8 @@ from uuid import UUID
 
 from app.db.database import get_db
 from app.core.security import decode_token
-from app.core.sucursal_scope import resolve_active_sucursal_id
+from app.core.modulos_extra import caja_es_solo_extra, rol_ya_tiene_modulo, tiene_modulo_extra
+from app.core.sucursal_scope import assigned_sucursal_ids, resolve_active_sucursal_id
 from app.models.usuario import Usuario, RolEnum
 from app.models.saas_user import SaaSUser
 from app.models.tenant import Tenant
@@ -132,6 +133,30 @@ def get_active_sucursal_id(
     return resolve_active_sucursal_id(db, current_user, payload)
 
 
+def get_caja_sucursal_id(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> UUID:
+    """
+    Sede de caja. Si Caja llegó como extra de un rol de marca, solo las sedes
+    marcadas al usuario. El resto de módulos de ese rol no se toca.
+    """
+    payload = getattr(request.state, "tenant_jwt_payload", None)
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="No se pudo resolver la sede activa",
+        )
+    sid = resolve_active_sucursal_id(db, current_user, payload)
+    if caja_es_solo_extra(db, current_user) and sid not in assigned_sucursal_ids(db, current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="La caja de este usuario solo cobra en las sedes que le marcaron. Cambia a una de esas sedes.",
+        )
+    return sid
+
+
 def get_current_saas_user(
     token: str = Depends(oauth2_scheme_saas),
     db: Session = Depends(get_db)
@@ -225,14 +250,30 @@ def get_admin(current_user: Usuario = Depends(get_current_user)) -> Usuario:
     return current_user
 
 
-def get_cajero_or_admin(current_user: Usuario = Depends(get_current_user)) -> Usuario:
-    """Cajeros, administradores de sede o gerente."""
-    if current_user.rol not in (RolEnum.CAJERO, RolEnum.ADMINISTRADOR, RolEnum.GERENTE):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Solo cajeros, administradores o gerentes pueden realizar esta acción"
-        )
-    return current_user
+def _rol_o_modulo_extra(
+    db: Session,
+    current_user: Usuario,
+    roles: tuple,
+    modulo: str,
+    detail: str,
+) -> Usuario:
+    if current_user.rol in roles or tiene_modulo_extra(db, current_user.id, modulo):
+        return current_user
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
+def get_cajero_or_admin(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> Usuario:
+    """Cajeros, administradores de sede, gerente, o quien tenga Caja sumada."""
+    return _rol_o_modulo_extra(
+        db,
+        current_user,
+        (RolEnum.CAJERO, RolEnum.ADMINISTRADOR, RolEnum.GERENTE),
+        "caja",
+        "Solo cajeros, administradores o gerentes pueden realizar esta acción",
+    )
 
 
 def get_cajero_contador_or_admin(current_user: Usuario = Depends(get_current_user)) -> Usuario:
@@ -266,14 +307,22 @@ def get_recepcionista_cajero_contador_or_admin(current_user: Usuario = Depends(g
     return current_user
 
 
-def get_recepcionista_or_admin(current_user: Usuario = Depends(get_current_user)) -> Usuario:
-    """Recepcionistas, administradores de sede o gerente."""
-    if current_user.rol not in (RolEnum.RECEPCIONISTA, RolEnum.ADMINISTRADOR, RolEnum.GERENTE):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Solo recepcionistas, administradores o gerentes pueden realizar esta acción"
-        )
-    return current_user
+def get_recepcionista_or_admin(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> Usuario:
+    """Recepcionistas, administradores de sede, gerente, o Recepción sumada.
+
+    El inspector consulta recepción por su rol y no pasa por aquí: registrar
+    sigue cerrado para él aunque el módulo de consulta ya lo tenga.
+    """
+    return _rol_o_modulo_extra(
+        db,
+        current_user,
+        (RolEnum.RECEPCIONISTA, RolEnum.ADMINISTRADOR, RolEnum.GERENTE),
+        "recepcion",
+        "Solo recepcionistas, administradores o gerentes pueden realizar esta acción",
+    )
 
 
 def get_comunicaciones(current_user: Usuario = Depends(get_current_user)) -> Usuario:
@@ -286,29 +335,76 @@ def get_comunicaciones(current_user: Usuario = Depends(get_current_user)) -> Usu
     return current_user
 
 
-def get_agendamiento_or_admin(current_user: Usuario = Depends(get_current_user)) -> Usuario:
-    """Recepcionistas, comerciales, administradores de sede o gerente."""
-    if current_user.rol not in (
-        RolEnum.RECEPCIONISTA,
-        RolEnum.COMERCIAL,
-        RolEnum.ADMINISTRADOR,
-        RolEnum.GERENTE,
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Solo recepcionistas, comerciales, administradores o gerentes pueden realizar esta acción"
-        )
-    return current_user
+def get_agendamiento_or_admin(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> Usuario:
+    """Recepcionistas, comerciales, administradores de sede, gerente, o Agendamiento sumado."""
+    return _rol_o_modulo_extra(
+        db,
+        current_user,
+        (RolEnum.RECEPCIONISTA, RolEnum.COMERCIAL, RolEnum.ADMINISTRADOR, RolEnum.GERENTE),
+        "agendamiento",
+        "Solo recepcionistas, comerciales, administradores o gerentes pueden realizar esta acción",
+    )
 
 
 def get_contador_or_admin(current_user: Usuario = Depends(get_current_user)) -> Usuario:
-    """Contadores, administradores de sede o gerente."""
+    """Contadores, administradores de sede o gerente.
+
+    No incluye Reportes extra: tarifas, tesorería, exógena y Factus siguen
+    en este permiso. Reportes tiene el suyo.
+    """
     if current_user.rol not in (RolEnum.CONTADOR, RolEnum.ADMINISTRADOR, RolEnum.GERENTE):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Solo contadores, administradores o gerentes pueden realizar esta acción"
         )
     return current_user
+
+
+def get_reportes_acceso(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> Usuario:
+    """Reportes del rol, o Reportes sumado. No abre tarifas ni tesorería."""
+    return _rol_o_modulo_extra(
+        db,
+        current_user,
+        (RolEnum.CONTADOR, RolEnum.ADMINISTRADOR, RolEnum.GERENTE),
+        "reportes",
+        "No tienes acceso a Reportes.",
+    )
+
+
+def require_acceso_calidad(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> Usuario:
+    if rol_ya_tiene_modulo(current_user.rol, "calidad") or tiene_modulo_extra(db, current_user.id, "calidad"):
+        return current_user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="No tienes acceso a Calidad.",
+    )
+
+
+def require_calidad_o_agendamiento(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user),
+) -> Usuario:
+    """El aviso de RTM lo toca Calidad y también Agendamiento (recepción)."""
+    if (
+        rol_ya_tiene_modulo(current_user.rol, "calidad")
+        or rol_ya_tiene_modulo(current_user.rol, "agendamiento")
+        or tiene_modulo_extra(db, current_user.id, "calidad")
+        or tiene_modulo_extra(db, current_user.id, "agendamiento")
+    ):
+        return current_user
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="No tienes acceso a este seguimiento.",
+    )
 
 
 def require_nomina_enabled_for_tenant(

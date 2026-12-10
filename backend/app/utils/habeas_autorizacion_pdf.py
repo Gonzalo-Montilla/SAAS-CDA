@@ -223,6 +223,8 @@ def generar_habeas_autorizacion_pdf(
         "de identidad, dirección de residencia, correo electrónico, número(s) de teléfono fijo y/o celular.",
         "<b>Datos del vehículo:</b> Número de placa, número de tarjeta de propiedad, número de identificación "
         "vehicular (VIN/NIV), marca, línea, clase, modelo, color, y SOAT.",
+        "<b>Fotografías:</b> Imágenes del vehículo y de la tarjeta de propiedad tomadas en recepción, cuando "
+        f"{nc} las registre.",
         "<b>Historial del servicio:</b> Resultados de revisiones técnico-mecánicas anteriores y actuales.",
         "<b>Datos de transacción:</b> Información relacionada con los pagos y la facturación de los servicios "
         "prestados.",
@@ -232,7 +234,20 @@ def generar_habeas_autorizacion_pdf(
     for line in datos:
         flowables.append(Paragraph(f"• {line}", body))
 
-    flowables.append(Paragraph("3. DERECHOS DEL TITULAR:", sec))
+    flowables.append(Paragraph("3. ENCARGADO DEL TRATAMIENTO Y ALOJAMIENTO:", sec))
+    flowables.append(
+        Paragraph(
+            f"Para prestar el servicio, {nc} utiliza la plataforma CDASOFT, operada por PROMETHEUS TECH S.A.S. "
+            "(NIT 902057790-8). Prometheus trata estos datos únicamente por cuenta de "
+            f"{nc} y para las finalidades de esta autorización. Los datos se alojan en servidores en la nube "
+            "ubicados en los Estados Unidos de América, con cifrado en el envío y separación del entorno del CDA. "
+            f"Para facturación electrónica, correo, WhatsApp o consulta de listas, {nc} podrá transmitir solo "
+            "los datos necesarios a esos proveedores.",
+            body,
+        )
+    )
+
+    flowables.append(Paragraph("4. DERECHOS DEL TITULAR:", sec))
     flowables.append(
         Paragraph(
             "Como titular de los datos, usted tiene los siguientes derechos, los cuales podrá ejercer en "
@@ -252,7 +267,7 @@ def generar_habeas_autorizacion_pdf(
     for line in der:
         flowables.append(Paragraph(f"• {line}", body))
 
-    flowables.append(Paragraph("4. CANALES PARA EJERCER SUS DERECHOS:", sec))
+    flowables.append(Paragraph("5. CANALES PARA EJERCER SUS DERECHOS:", sec))
     flowables.append(
         Paragraph(
             "Para cualquier consulta, solicitud, reclamo o para conocer nuestra Política de Tratamiento de "
@@ -264,7 +279,7 @@ def generar_habeas_autorizacion_pdf(
     flowables.append(Paragraph(f"<b>Teléfono/WhatsApp:</b> {cel}", body))
     flowables.append(Paragraph(f"<b>Dirección física:</b> {dir_f}", body))
 
-    flowables.append(Paragraph("5. REPORTE A AUTORIDADES COMPETENTES (UIAF / SIREL) Y BASE LEGAL:", sec))
+    flowables.append(Paragraph("6. REPORTE A AUTORIDADES COMPETENTES (UIAF / SIREL) Y BASE LEGAL:", sec))
     flowables.append(
         Paragraph(
             f"En desarrollo de obligaciones legales y regulatorias en materia de prevención LA/FT/FPADM, {nc} "
@@ -282,7 +297,7 @@ def generar_habeas_autorizacion_pdf(
         )
     )
 
-    flowables.append(Paragraph("6. VIGENCIA:", sec))
+    flowables.append(Paragraph("7. VIGENCIA:", sec))
     flowables.append(
         Paragraph(
             "La presente autorización tendrá una vigencia de diez (10) años, contados a partir de la fecha de "
@@ -308,8 +323,7 @@ def generar_habeas_autorizacion_pdf(
             "acreditada mediante el registro electrónico del vehículo en recepción y el envío de este documento "
             "al correo del titular, con la fecha y hora indicadas a continuación (trazabilidad del sistema), "
             "conforme al uso de medios electrónicos y a las reglas aplicables al tratamiento de datos "
-            "personales. Verifique con su asesor legal si requiere firma electrónica certificada u otro "
-            "requisito adicional.",
+            "personales.",
             small,
         )
     )

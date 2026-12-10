@@ -10,8 +10,13 @@ from sqlalchemy.orm import Session
 
 from app.models.tenant import Tenant
 from app.models.tenant_billing_checkout import TenantBillingCheckoutSession
+import logging
+
 from app.integrations.saas_factus_billing import try_emit_saas_billing_electronic_invoice
+from app.services.licencia_correo import enviar_correo_licencia
 from app.services.saas_billing_plans import PLAN_DEFINITIONS, calculate_plan_quote
+
+logger = logging.getLogger(__name__)
 
 
 def apply_successful_tenant_checkout(
@@ -49,6 +54,7 @@ def apply_successful_tenant_checkout(
     plan_code = (srow.plan_code or "").strip().lower()
     if plan_code not in PLAN_DEFINITIONS or plan_code == "demo":
         raise ValueError("Plan de checkout inválido")
+    es_primera = (trow.plan_actual or "demo").strip().lower() == "demo" or trow.last_payment_at is None
     plan, _chargeable, _sub, _iva, _total = calculate_plan_quote(
         plan_code, int(srow.sedes_totales or 1)
     )
@@ -76,6 +82,22 @@ def apply_successful_tenant_checkout(
     db.refresh(trow)
     db.refresh(srow)
     try_emit_saas_billing_electronic_invoice(db, tenant=trow, checkout=srow)
+    try:
+        enviar_correo_licencia(
+            tenant=trow,
+            plan_code=plan_code,
+            sedes=int(srow.sedes_totales or 1),
+            inicio=now_ts,
+            fin=period_end,
+            duracion_dias=int(plan["duration_days"]),
+            es_primera=es_primera,
+            incluye_recibo=False,
+            subtotal=float(srow.subtotal_cop),
+            iva=float(srow.iva_cop),
+            total=float(srow.total_cop),
+        )
+    except Exception:
+        logger.exception("No se pudo enviar el contrato de licencia tenant=%s", trow.slug)
     return True
 
 

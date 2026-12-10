@@ -69,6 +69,10 @@ class UsuarioResponse(BaseModel):
     rol: str
     activo: bool
     created_at: datetime
+    modulos_extra: list[str] = Field(
+        default_factory=list,
+        description="Módulos que este usuario abre además de los de su rol. Vacío = creación normal.",
+    )
     tenant_slug: Optional[str] = None
     tenant_branding: Optional[TenantBrandingResponse] = None
     sucursal_id: Optional[UUID] = None

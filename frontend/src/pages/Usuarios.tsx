@@ -8,6 +8,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import type { Usuario as TenantProfileUser } from '../types';
 import { isGerente, rolUsaListaSedes } from '../utils/roles';
+import {
+  cajaExtraPideSede,
+  etiquetaModulos,
+  ETIQUETA_MODULO,
+  modulosQueFaltan,
+  type ModuloExtra,
+} from '../utils/modulos';
 import { formatDateShort } from '../utils/formatDate';
 import { extractApiErrorMessage } from '../utils/apiError';
 
@@ -19,6 +26,7 @@ interface UsuarioListItem {
   activo: boolean;
   sucursal_id?: string | null;
   sucursal_ids?: string[];
+  modulos_extra?: string[];
   created_at: string;
   updated_at: string | null;
 }
@@ -136,6 +144,8 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
     rol: 'cajero',
     sucursal_id: '',
     sucursal_ids: [] as string[],
+    creacion: 'normal' as 'normal' | 'personalizada',
+    modulos_extra: [] as string[],
   });
 
   const [passwordData, setPasswordData] = useState({
@@ -192,6 +202,7 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       };
       const ids = data.sucursal_ids?.length ? data.sucursal_ids : data.sucursal_id ? [data.sucursal_id] : [];
       if (ids.length) payload.sucursal_ids = ids;
+      payload.modulos_extra = data.creacion === 'personalizada' ? data.modulos_extra : [];
       const response = await apiClient.post('/usuarios/', payload);
       return response.data;
     },
@@ -214,7 +225,14 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       data,
     }: {
       id: string;
-      data: { email: string; nombre_completo: string; rol: string; sucursal_id?: string; sucursal_ids?: string[] };
+      data: {
+        email: string;
+        nombre_completo: string;
+        rol: string;
+        sucursal_id?: string;
+        sucursal_ids?: string[];
+        modulos_extra: string[];
+      };
     }) => {
       const response = await apiClient.put(`/usuarios/${id}`, data);
       return response.data;
@@ -295,6 +313,8 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       rol: 'cajero',
       sucursal_id: home,
       sucursal_ids: home ? [home] : [],
+      creacion: 'normal',
+      modulos_extra: [],
     });
   };
 
@@ -314,6 +334,9 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       (usuario.sucursal_id && sedesFormOptions.some((s) => s.id === usuario.sucursal_id)
         ? usuario.sucursal_id
         : defaultSedePref(tenantAuth));
+    const extras = (usuario.modulos_extra || []).filter((modulo): modulo is ModuloExtra =>
+      modulosQueFaltan(usuario.rol).includes(modulo as ModuloExtra),
+    );
     setFormData({
       email: usuario.email,
       password: '',
@@ -321,6 +344,8 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
       rol: usuario.rol,
       sucursal_id: sid,
       sucursal_ids: fromList.length ? fromList : sid ? [sid] : [],
+      creacion: extras.length ? 'personalizada' : 'normal',
+      modulos_extra: extras,
     });
     setMostrarFormulario(true);
   };
@@ -328,6 +353,15 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     
+    const extras = formData.creacion === 'personalizada' ? formData.modulos_extra : [];
+    if (cajaExtraPideSede(formData.rol, extras) && formData.sucursal_ids.length === 0) {
+      showToast(
+        'error',
+        'Falta la sede de Caja',
+        'Marca la sede donde esta persona puede cobrar. El resto de su rol sigue en toda la marca.',
+      );
+      return;
+    }
     if (usuarioEditando) {
       const { password: _p, ...rest } = formData;
       void _p;
@@ -338,6 +372,7 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
           nombre_completo: rest.nombre_completo,
           rol: rest.rol,
           sucursal_ids: rest.sucursal_ids?.length ? rest.sucursal_ids : rest.sucursal_id ? [rest.sucursal_id] : [],
+          modulos_extra: extras,
         },
       });
     } else {
@@ -414,10 +449,22 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
 
   const labelSedeUsuario = (usuario: UsuarioListItem) => {
     const ids = usuario.sucursal_ids?.length ? usuario.sucursal_ids : usuario.sucursal_id ? [usuario.sucursal_id] : [];
-    if (!ids.length) return usuario.rol === 'gerente' || usuario.rol === 'contador' || usuario.rol === 'oficial_cumplimiento' ? 'Todas' : '—';
     const names = ids.map((id) => sedesFormOptions.find((x) => x.id === id)?.nombre ?? id.slice(0, 8));
+    const marca = usuario.rol === 'gerente' || usuario.rol === 'contador' || usuario.rol === 'oficial_cumplimiento';
+    if (marca) {
+      if ((usuario.modulos_extra || []).includes('caja') && names.length) {
+        return `Todas · Caja: ${names.join(', ')}`;
+      }
+      return 'Todas';
+    }
+    if (!names.length) return '—';
     return names.join(', ');
   };
+
+  const modulosDisponibles = modulosQueFaltan(formData.rol);
+  const extrasElegidos = formData.creacion === 'personalizada' ? formData.modulos_extra : [];
+  const pideSedeCaja = cajaExtraPideSede(formData.rol, extrasElegidos);
+  const mostrarSedes = rolUsaListaSedes(formData.rol) || pideSedeCaja;
 
   // Solo pantalla completa de carga en la primera carga sin datos; refetch no quita el modal
   const showFullPageLoading = isLoading && usuarios === undefined;
@@ -625,6 +672,11 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
                         <span className={`px-3 py-1 rounded-full text-sm font-semibold ${getRolColor(usuario.rol)}`}>
                           {getRolLabel(usuario.rol)}
                         </span>
+                        {etiquetaModulos(usuario.modulos_extra) ? (
+                          <p className="mt-1 text-xs text-slate-500">
+                            También entra a {etiquetaModulos(usuario.modulos_extra)}
+                          </p>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3">
                         <span className={`px-3 py-1 rounded-full text-sm font-semibold flex items-center gap-1 ${
@@ -789,7 +841,16 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
                     </label>
                     <select
                       value={formData.rol}
-                      onChange={(e) => setFormData({ ...formData, rol: e.target.value })}
+                      onChange={(e) => {
+                        const rol = e.target.value;
+                        setFormData({
+                          ...formData,
+                          rol,
+                          modulos_extra: formData.modulos_extra.filter((modulo) =>
+                            modulosQueFaltan(rol).includes(modulo as ModuloExtra),
+                          ),
+                        });
+                      }}
                       className="input-corporate w-full px-4 py-3 cursor-pointer"
                       required
                     >
@@ -816,11 +877,85 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
                     </p>
                   </div>
 
-                  {rolUsaListaSedes(formData.rol) ? (
+                  <div className="group">
+                    <p className="block text-sm font-bold text-slate-700 mb-2">Acceso</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setFormData({ ...formData, creacion: 'normal' })}
+                        className={`rounded-xl border px-3 py-3 text-left transition ${
+                          formData.creacion === 'normal'
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <span className="block text-sm font-semibold">Normal</span>
+                        <span className={`mt-1 block text-xs ${formData.creacion === 'normal' ? 'text-slate-200' : 'text-slate-500'}`}>
+                          Solo lo que ya abre este rol.
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormData({ ...formData, creacion: 'personalizada' })}
+                        className={`rounded-xl border px-3 py-3 text-left transition ${
+                          formData.creacion === 'personalizada'
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <span className="block text-sm font-semibold">Personalizada</span>
+                        <span className={`mt-1 block text-xs ${formData.creacion === 'personalizada' ? 'text-slate-200' : 'text-slate-500'}`}>
+                          El mismo rol, más un módulo.
+                        </span>
+                      </button>
+                    </div>
+                    {formData.creacion === 'personalizada' && (
+                      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+                        {modulosDisponibles.length === 0 ? (
+                          <p className="text-sm text-slate-600">
+                            Este rol ya entra a Recepción, Caja, Agendamiento, Calidad y Reportes.
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {modulosDisponibles.map((modulo) => {
+                              const checked = formData.modulos_extra.includes(modulo);
+                              return (
+                                <label key={modulo} className="flex items-center gap-2 text-sm text-slate-800">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      const next = checked
+                                        ? formData.modulos_extra.filter((item) => item !== modulo)
+                                        : [...formData.modulos_extra, modulo];
+                                      const home = formData.sucursal_ids[0] || defaultSedePref(tenantAuth) || sedesFormOptions[0]?.id || '';
+                                      const sumarCaja = modulo === 'caja' && !checked && cajaExtraPideSede(formData.rol, next);
+                                      setFormData({
+                                        ...formData,
+                                        modulos_extra: next,
+                                        sucursal_ids: sumarCaja && formData.sucursal_ids.length === 0 && home ? [home] : formData.sucursal_ids,
+                                        sucursal_id: sumarCaja && !formData.sucursal_id && home ? home : formData.sucursal_id,
+                                      });
+                                    }}
+                                  />
+                                  {ETIQUETA_MODULO[modulo]}
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+                        <p className="text-xs text-slate-500 mt-2">
+                          El módulo se abre completo. No se suman usuarios, suscripción, nómina ni SARLAFT.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {mostrarSedes ? (
                   <div className="group">
                     <label className="block text-sm font-bold text-slate-700 mb-2 flex items-center gap-2">
                       <Building2 className="w-4 h-4 text-slate-500" />
-                      Sedes permitidas
+                      {pideSedeCaja && !rolUsaListaSedes(formData.rol) ? 'Sedes donde puede cobrar' : 'Sedes permitidas'}
                     </label>
                     {sedesFormOptions.length > 0 ? (
                       <div className="space-y-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
@@ -854,7 +989,9 @@ export default function UsuariosPage({ embedded = false }: { embedded?: boolean 
                       </p>
                     )}
                     <p className="text-xs text-slate-500 mt-2">
-                      Cajero, recepción y administrador de sede solo entran a las sedes marcadas. Una sola: no pregunta al ingresar.
+                      {pideSedeCaja && !rolUsaListaSedes(formData.rol)
+                        ? 'Caja solo cobra en las sedes marcadas. Reportes y el resto de este rol siguen en toda la marca.'
+                        : 'Cajero, recepción y administrador de sede solo entran a las sedes marcadas. Una sola: no pregunta al ingresar.'}
                     </p>
                   </div>
                   ) : (

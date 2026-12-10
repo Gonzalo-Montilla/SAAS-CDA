@@ -8,6 +8,7 @@ import AccessRestrictedModal from '../components/AccessRestrictedModal';
 import apiClient from '../api/client';
 import type { Usuario } from '../types';
 import { isGerente, isGerenteOrAdmin } from '../utils/roles';
+import { entraModulo } from '../utils/modulos';
 import { formatDateShort } from '../utils/formatDate';
 import {
   ClipboardList,
@@ -51,6 +52,9 @@ export default function Dashboard() {
     tenantUser?.rol === 'oficial_cumplimiento' || isGerenteOrAdmin(tenantUser?.rol);
   const canAccessAdminFinanceModules =
     tenantUser?.rol === 'contador' || isGerenteOrAdmin(tenantUser?.rol);
+  const extras = tenantUser?.modulos_extra;
+  const puede = (modulo: 'recepcion' | 'caja' | 'agendamiento' | 'calidad' | 'reportes') =>
+    entraModulo(tenantUser?.rol, extras, modulo);
 
   useEffect(() => {
     const navState = location.state as {
@@ -234,7 +238,7 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           
           {/* Módulo Recepción */}
-          {(user?.rol === 'recepcionista' || user?.rol === 'inspector' || isGerenteOrAdmin(user?.rol)) && (
+          {puede('recepcion') && (
             <button
               onClick={() => navigate('/recepcion')}
               className="card-pos text-left group animate-fade-in"
@@ -251,7 +255,7 @@ export default function Dashboard() {
             </button>
           )}
 
-          {(user?.rol === 'recepcionista' || isGerenteOrAdmin(user?.rol) || user?.rol === 'comercial') && (
+          {puede('agendamiento') && (
             <button
               onClick={() => navigate('/agendamiento')}
               className="card-pos text-left group animate-fade-in animate-delay-100"
@@ -267,7 +271,7 @@ export default function Dashboard() {
           )}
 
           {/* Módulo Caja */}
-          {(user?.rol === 'cajero' || isGerenteOrAdmin(user?.rol)) && (
+          {puede('caja') && (
             <button
               onClick={() => navigate('/caja')}
               className="card-pos text-left group animate-fade-in animate-delay-100"
@@ -380,6 +384,21 @@ export default function Dashboard() {
             </>
           )}
 
+          {puede('reportes') && !canAccessAdminFinanceModules && (
+            <button
+              onClick={() => navigate('/reportes')}
+              className="card-pos text-left group animate-fade-in"
+            >
+              <div className="module-tile-icon">
+                <BarChart3 className="w-8 h-8" />
+              </div>
+              <h3 className="text-xl font-bold text-slate-900 mb-2">Reportes</h3>
+              <p className="text-slate-600 text-sm">
+                Ver reportes de la sede. El consolidado de la marca sigue en gerencia y contabilidad.
+              </p>
+            </button>
+          )}
+
           {isGerenteOrAdmin(user?.rol) && (
             <button
               onClick={() => navigate('/organizacion')}
@@ -410,7 +429,7 @@ export default function Dashboard() {
             </button>
           )}
 
-          {(isGerenteOrAdmin(user?.rol) || user?.rol === 'contador' || user?.rol === 'comercial' || user?.rol === 'inspector') && (
+          {puede('calidad') && (
             <button
               onClick={() => navigate('/calidad')}
               className="card-pos text-left group animate-fade-in animate-delay-200"

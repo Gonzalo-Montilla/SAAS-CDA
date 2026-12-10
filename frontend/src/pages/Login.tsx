@@ -9,6 +9,7 @@ import { PasswordInput } from '../components/PasswordInput';
 import { extractApiErrorMessage } from '../utils/apiError';
 import { apiBaseUrl } from '../api/client';
 import loginWatermarkIcon from '../assets/icono-marca-agua.png';
+import LegalLinks from '../components/LegalLinks';
 
 function normalizeNitInput(value: string): string {
   const cleaned = value.replace(/[^\d-]/g, '');
@@ -959,6 +960,13 @@ export default function Login() {
                 </div>
               )}
 
+              <p className="text-xs leading-5 text-slate-500">
+                Al crear el CDA aceptas los{' '}
+                <a href="/terminos" target="_blank" rel="noreferrer" className="underline">Términos y Condiciones</a>, la{' '}
+                <a href="/politica-de-datos" target="_blank" rel="noreferrer" className="underline">Política de Tratamiento de Datos</a> y el{' '}
+                <a href="/aviso-de-privacidad" target="_blank" rel="noreferrer" className="underline">Aviso de Privacidad</a>.
+              </p>
+
               <div className="modal-footer-sticky -mx-6 px-6 flex gap-3">
                 <button
                   type="button"
@@ -987,6 +995,7 @@ export default function Login() {
             ¿Eres administrador SaaS? <Link to="/saas/login" className="underline">Ingresa aquí</Link>
           </p>
         )}
+        <LegalLinks className="mb-2" />
         <p>Copyright © 2026 Prometheus Tech. Todos los derechos reservados.</p>
       </div>
       </div>

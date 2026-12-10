@@ -9,6 +9,13 @@ from typing import List, Optional
 from datetime import datetime, timezone
 
 from app.core.deps import get_db, get_current_user, get_admin
+from app.core.modulos_extra import (
+    caja_extra_exige_sedes,
+    listar_modulos_extra,
+    modulos_sumados,
+    normalizar_modulos_extra,
+    replace_modulos_extra,
+)
 from app.core.sucursal_scope import (
     assert_sucursal_in_tenant,
     assert_user_may_operate_sucursal,
@@ -82,9 +89,44 @@ def _usuario_dict(u: Usuario, db: Session) -> dict:
         "activo": u.activo,
         "sucursal_id": str(u.sucursal_id) if u.sucursal_id else None,
         "sucursal_ids": [str(x) for x in ids],
+        "modulos_extra": modulos_sumados(u.rol, listar_modulos_extra(db, u.id)),
         "created_at": u.created_at,
         "updated_at": u.updated_at,
     }
+
+
+def _guardar_acceso_usuario(
+    db: Session,
+    current_user: Usuario,
+    usuario: Usuario,
+    *,
+    rol: RolEnum,
+    sucursal_id: Optional[UUID],
+    sucursal_ids: Optional[List[UUID]],
+    modulos_pedidos: Optional[List[str]],
+    sede_en_payload: bool,
+) -> list[str]:
+    """Guarda sedes y módulos extra. Lista vacía = creación normal."""
+    if modulos_pedidos is None:
+        pedidos = listar_modulos_extra(db, usuario.id)
+    else:
+        pedidos = modulos_pedidos
+    extras = normalizar_modulos_extra(rol, pedidos)
+    raw = _ids_desde_payload(sucursal_id, sucursal_ids) if sede_en_payload else assigned_sucursal_ids(db, usuario)
+    if caja_extra_exige_sedes(rol, extras) and not raw:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Para sumar Caja hay que marcar al menos una sede. Esa caja solo cobra en las sedes marcadas.",
+        )
+    ids = _validar_sedes_asignables(db, current_user, rol_nuevo=rol, sucursal_ids=list(raw))
+    if rol_usa_lista_sedes(rol) or caja_extra_exige_sedes(rol, extras):
+        replace_usuario_sucursales(db, usuario, ids)
+    else:
+        replace_usuario_sucursales(db, usuario, [])
+        if ids:
+            usuario.sucursal_id = ids[0]
+    replace_modulos_extra(db, usuario.id, extras)
+    return extras
 
 
 def _assert_puede_gestionar_usuario(db: Session, actor: Usuario, target: Usuario) -> None:
@@ -127,6 +169,7 @@ class UsuarioCreate(BaseModel):
     rol: RolEnum
     sucursal_id: Optional[UUID] = None
     sucursal_ids: Optional[List[UUID]] = None
+    modulos_extra: Optional[List[str]] = None
 
 
 class UsuarioUpdate(BaseModel):
@@ -136,6 +179,7 @@ class UsuarioUpdate(BaseModel):
     activo: Optional[bool] = None
     sucursal_id: Optional[UUID] = None
     sucursal_ids: Optional[List[UUID]] = None
+    modulos_extra: Optional[List[str]] = None
 
 
 class UsuarioChangePassword(BaseModel):
@@ -277,12 +321,16 @@ def crear_usuario(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-    if usuario_data.sucursal_id is not None or usuario_data.sucursal_ids:
-        ids = _ids_desde_payload(usuario_data.sucursal_id, usuario_data.sucursal_ids)
-    else:
-        ids = []
+    sede_en_payload = usuario_data.sucursal_id is not None or bool(usuario_data.sucursal_ids)
+    raw_ids = _ids_desde_payload(usuario_data.sucursal_id, usuario_data.sucursal_ids) if sede_en_payload else []
+    extras = normalizar_modulos_extra(usuario_data.rol, usuario_data.modulos_extra or [])
+    if caja_extra_exige_sedes(usuario_data.rol, extras) and not raw_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Para sumar Caja hay que marcar al menos una sede. Esa caja solo cobra en las sedes marcadas.",
+        )
     ids = _validar_sedes_asignables(
-        db, current_user, rol_nuevo=usuario_data.rol, sucursal_ids=ids
+        db, current_user, rol_nuevo=usuario_data.rol, sucursal_ids=raw_ids
     )
     target_sede = ids[0]
 
@@ -299,10 +347,11 @@ def crear_usuario(
     
     db.add(nuevo_usuario)
     db.flush()
-    if rol_usa_lista_sedes(usuario_data.rol):
+    if rol_usa_lista_sedes(usuario_data.rol) or caja_extra_exige_sedes(usuario_data.rol, extras):
         replace_usuario_sucursales(db, nuevo_usuario, ids)
     else:
         replace_usuario_sucursales(db, nuevo_usuario, [])
+    replace_modulos_extra(db, nuevo_usuario.id, extras)
     try:
         db.commit()
     except (IntegrityError, DataError):
@@ -325,6 +374,7 @@ def crear_usuario(
             "usuario_creado_id": str(nuevo_usuario.id),
             "rol": nuevo_usuario.rol.value,
             "sucursal_id": str(target_sede),
+            "modulos_extra": extras,
         }
     )
     
@@ -377,22 +427,23 @@ def actualizar_usuario(
         usuario.activo = usuario_data.activo
 
     rol_final = usuario.rol
-    if usuario_data.sucursal_ids is not None or usuario_data.sucursal_id is not None:
-        ids = _ids_desde_payload(usuario_data.sucursal_id, usuario_data.sucursal_ids)
-        ids = _validar_sedes_asignables(db, current_user, rol_nuevo=rol_final, sucursal_ids=ids)
-        if rol_usa_lista_sedes(rol_final):
-            replace_usuario_sucursales(db, usuario, ids)
-        else:
-            replace_usuario_sucursales(db, usuario, [])
-            if ids:
-                usuario.sucursal_id = ids[0]
-    elif usuario_data.rol is not None:
-        ids = assigned_sucursal_ids(db, usuario)
-        ids = _validar_sedes_asignables(db, current_user, rol_nuevo=rol_final, sucursal_ids=ids)
-        if rol_usa_lista_sedes(rol_final):
-            replace_usuario_sucursales(db, usuario, ids)
-        else:
-            replace_usuario_sucursales(db, usuario, [])
+    toca_acceso = (
+        usuario_data.rol is not None
+        or usuario_data.sucursal_ids is not None
+        or usuario_data.sucursal_id is not None
+        or usuario_data.modulos_extra is not None
+    )
+    if toca_acceso:
+        _guardar_acceso_usuario(
+            db,
+            current_user,
+            usuario,
+            rol=rol_final,
+            sucursal_id=usuario_data.sucursal_id,
+            sucursal_ids=usuario_data.sucursal_ids,
+            modulos_pedidos=usuario_data.modulos_extra,
+            sede_en_payload=usuario_data.sucursal_ids is not None or usuario_data.sucursal_id is not None,
+        )
     
     usuario.updated_at = datetime.now(timezone.utc)
     

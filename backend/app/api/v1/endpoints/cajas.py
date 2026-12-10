@@ -16,6 +16,7 @@ from app.core.deps import (
     get_admin,
     get_contador_or_admin,
     get_active_sucursal_id,
+    get_caja_sucursal_id,
 )
 from app.core.timezone_utils import zoneinfo_from_name
 from app.core.sucursal_scope import (
@@ -56,7 +57,7 @@ def abrir_caja(
     apertura_data: CajaApertura,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Abrir caja de trabajo
@@ -119,7 +120,7 @@ def abrir_caja(
 def obtener_caja_activa(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Obtener caja activa del usuario actual
@@ -146,7 +147,7 @@ def obtener_caja_activa(
 def obtener_resumen_caja(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Obtener resumen de caja activa (para pre-cierre)
@@ -245,7 +246,7 @@ def cerrar_caja(
     cierre_data: CajaCierre,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Cerrar caja de trabajo
@@ -379,7 +380,7 @@ def crear_movimiento(
     movimiento_data: MovimientoCreate,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Crear movimiento manual (gasto, ajuste, etc)
@@ -652,7 +653,7 @@ def descargar_comprobante_egreso_movimiento_caja(
 def obtener_vehiculos_por_metodo(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Obtener vehículos cobrados agrupados por método de pago
@@ -713,7 +714,7 @@ def obtener_vehiculos_por_metodo(
 def listar_movimientos(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Listar movimientos de la caja activa
@@ -835,7 +836,7 @@ def anular_movimiento_caja(
 def obtener_ultima_caja_cerrada(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_cajero_or_admin),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Obtener resumen de la última caja cerrada del usuario
@@ -885,7 +886,7 @@ def obtener_historial_cajas(
     ),
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Historial de cajas (admin ve todas, cajero solo las suyas).
@@ -964,7 +965,7 @@ def obtener_detalle_caja(
     caja_id: str,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user),
-    active_sucursal_id: UUID = Depends(get_active_sucursal_id),
+    active_sucursal_id: UUID = Depends(get_caja_sucursal_id),
 ):
     """
     Obtener detalle completo de una caja
