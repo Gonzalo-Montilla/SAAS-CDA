@@ -14,6 +14,7 @@ interface DatosReciboPagoPDF {
   clienteNombre: string;
   clienteDocumento: string;
   valorRTM: number;
+  descuentoAutorizado?: number;
   comisionSOAT: number;
   totalCobrado: number;
   metodoPago: string;
@@ -166,10 +167,23 @@ export async function generarPDFReciboPagoParaEnvio(datos: DatosReciboPagoPDF): 
   // RTM
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  doc.text(esPeritaje ? 'Peritaje:' : 'Revisión Técnico-Mecánica (RTM):', leftMargin + 5, y);
-  doc.setFont('helvetica', 'bold');
-  doc.text(formatCOP(datos.valorRTM), pageWidth - leftMargin - 5, y, { align: 'right' });
-  y += 7;
+  const descuentoRecibo = Number(datos.descuentoAutorizado || 0);
+  if (!esPeritaje && descuentoRecibo > 0) {
+    doc.text('Tarifa de la revisión:', leftMargin + 5, y);
+    doc.setFont('helvetica', 'bold');
+    doc.text(formatCOP(Number(datos.valorRTM) + descuentoRecibo), pageWidth - leftMargin - 5, y, { align: 'right' });
+    y += 7;
+    doc.setFont('helvetica', 'normal');
+    doc.text('Descuento autorizado:', leftMargin + 5, y);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`-${formatCOP(descuentoRecibo)}`, pageWidth - leftMargin - 5, y, { align: 'right' });
+    y += 7;
+  } else {
+    doc.text(esPeritaje ? 'Peritaje:' : 'Revisión Técnico-Mecánica (RTM):', leftMargin + 5, y);
+    doc.setFont('helvetica', 'bold');
+    doc.text(formatCOP(datos.valorRTM), pageWidth - leftMargin - 5, y, { align: 'right' });
+    y += 7;
+  }
   
   // Comisión SOAT (si aplica)
   if (datos.comisionSOAT > 0) {

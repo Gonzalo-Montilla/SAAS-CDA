@@ -164,6 +164,7 @@ type PosReceiptPrintPayload = {
   clienteNombre: string;
   clienteDocumento: string;
   valorRTM: number;
+  descuentoAutorizado?: number;
   comisionSOAT: number;
   totalCobrado: number;
   metodoPago: string;
@@ -210,11 +211,19 @@ const renderPosReceiptHtml = (payload: PosReceiptPrintPayload): string => {
     ['CLIENTE', payload.clienteNombre.toUpperCase()],
     ['DOC', payload.clienteDocumento],
   ];
-  const costosRows = [
-    [esPeritajeRecibo ? 'PERITAJE' : 'RTM', `$${formatCurrency(payload.valorRTM)}`],
-    ['SOAT', `$${formatCurrency(payload.comisionSOAT)}`],
-    ['TOTAL', `$${formatCurrency(payload.totalCobrado)}`],
-  ];
+  const descuentoTicket = Number(payload.descuentoAutorizado || 0);
+  const costosRows = descuentoTicket > 0
+    ? [
+        ['TARIFA', `$${formatCurrency(Number(payload.valorRTM) + descuentoTicket)}`],
+        ['DESCUENTO', `-$${formatCurrency(descuentoTicket)}`],
+        ['SOAT', `$${formatCurrency(payload.comisionSOAT)}`],
+        ['TOTAL', `$${formatCurrency(payload.totalCobrado)}`],
+      ]
+    : [
+        [esPeritajeRecibo ? 'PERITAJE' : 'RTM', `$${formatCurrency(payload.valorRTM)}`],
+        ['SOAT', `$${formatCurrency(payload.comisionSOAT)}`],
+        ['TOTAL', `$${formatCurrency(payload.totalCobrado)}`],
+      ];
   const controlRows = [
     ['PAGO', payload.metodoPago.replaceAll('_', ' ').toUpperCase()],
     ['FACTURA', payload.numeroFacturaDIAN || 'PENDIENTE'],
@@ -1484,6 +1493,43 @@ function ModalCobro({
   const esReintentoExento = Boolean(vehiculo.reinspeccion_exenta);
   const esPruebaAuditoria = vehiculo.tipo_vehiculo === 'pruebas_auditoria';
   const esCobroExento = esReintentoExento || esPruebaAuditoria;
+  const descuentoCajaEnabled = Boolean(tenantUser?.tenant_descuento_caja_enabled);
+  const muestraDescuento = descuentoCajaEnabled && !esPreventiva && !esPeritaje && !esCobroExento;
+  const [descuentoAutorizado, setDescuentoAutorizado] = useState('');
+  const descuentoNum = Number(descuentoAutorizado || 0);
+  const tarifaDescuentoQuery = useQuery({
+    queryKey: ['tarifa-descuento-caja', vehiculo.id, vehiculo.ano_modelo, vehiculo.tipo_vehiculo],
+    queryFn: () => vehiculosApi.calcularTarifa(vehiculo.ano_modelo, vehiculo.tipo_vehiculo),
+    enabled: muestraDescuento,
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const tarifaLista = tarifaDescuentoQuery.data;
+  const tarifaCoincide = Boolean(
+    tarifaLista && Math.abs(Number(tarifaLista.valor_total) - Number(vehiculo.valor_rtm || 0)) <= 1,
+  );
+  const maxDescuento = tarifaCoincide ? Number(tarifaLista?.valor_rtm || 0) : null;
+  const descuentoListo = !muestraDescuento || descuentoNum === 0 || (
+    !tarifaDescuentoQuery.isLoading
+    && !tarifaDescuentoQuery.isError
+    && maxDescuento != null
+    && descuentoNum <= maxDescuento
+  );
+  const descuentoAplicadoUi = descuentoListo ? descuentoNum : 0;
+  let ayudaDescuento = 'Vacío cobra la tarifa completa.';
+  if (muestraDescuento) {
+    if (tarifaDescuentoQuery.isLoading) {
+      ayudaDescuento = 'Revisando el tope del descuento…';
+    } else if (tarifaDescuentoQuery.isError || maxDescuento == null) {
+      ayudaDescuento = 'No pude confirmar la tarifa de lista. Cobra el valor pleno.';
+    } else if (descuentoNum > maxDescuento) {
+      ayudaDescuento = `El máximo es $${formatCurrency(maxDescuento)}. Los terceros se cobran enteros.`;
+    } else if (descuentoNum > 0) {
+      ayudaDescuento = `Descuento $${formatCurrency(descuentoNum)}. Máximo $${formatCurrency(maxDescuento)}.`;
+    } else {
+      ayudaDescuento = `Vacío cobra la tarifa completa. Máximo $${formatCurrency(maxDescuento)}.`;
+    }
+  }
   
   // Estado para desglose de pago mixto
   const [desgloseMixto, setDesgloseMixto] = useState({
@@ -1513,7 +1559,7 @@ function ModalCobro({
     return clientePagaSOAT ? vehiculo.total_cobrado : (vehiculo.total_cobrado - vehiculo.comision_soat);
   };
   
-  const totalAjustado = calcularTotalAjustado();
+  const totalAjustado = Math.max(0, calcularTotalAjustado() - descuentoAplicadoUi);
 
   // Obtener URLs de sistemas externos
   const { data: urls, isLoading: loadingUrls } = useQuery({
@@ -1564,7 +1610,7 @@ function ModalCobro({
     !pagaOtraPersona ||
     (pagadorNombre.trim().length >= 2 && pagadorDocNumber.trim().length >= 5);
   const puedeConfirmarCobro =
-    todosRegistrados && preventivaTieneValor && desgloseMixtoValido && canalTransferenciaOk && pagadorOk;
+    todosRegistrados && preventivaTieneValor && desgloseMixtoValido && canalTransferenciaOk && pagadorOk && descuentoListo;
 
   useEffect(() => {
     return () => {
@@ -1605,8 +1651,11 @@ function ModalCobro({
         clienteNombre: vehiculoCobrado.cliente_nombre,
         clienteDocumento: vehiculoCobrado.cliente_documento,
         valorRTM: vehiculoCobrado.valor_rtm,
+        descuentoAutorizado: Number(vehiculoCobrado.descuento_autorizado || 0),
         comisionSOAT: comisionFinal,
-        totalCobrado: totalAjustado,
+        totalCobrado: Number(vehiculoCobrado.descuento_autorizado || 0) > 0
+          ? Number(vehiculoCobrado.total_cobrado)
+          : totalAjustado,
         metodoPago: metodoPago,
         numeroFacturaDIAN: vehiculoCobrado.numero_factura_dian || numeroFactura,
         fecha: new Date(),
@@ -1664,8 +1713,11 @@ function ModalCobro({
           clienteNombre: vehiculoCobrado.cliente_nombre,
           clienteDocumento: vehiculoCobrado.cliente_documento,
           valorRTM: vehiculoCobrado.valor_rtm,
+          descuentoAutorizado: Number(vehiculoCobrado.descuento_autorizado || 0),
           comisionSOAT: comisionFinal,
-          totalCobrado: totalAjustado,
+          totalCobrado: Number(vehiculoCobrado.descuento_autorizado || 0) > 0
+            ? Number(vehiculoCobrado.total_cobrado)
+            : totalAjustado,
           metodoPago,
           numeroFacturaDIAN: vehiculoCobrado.numero_factura_dian || numeroFactura || '',
           fechaCobroISO: vehiculoCobrado.fecha_pago || new Date().toISOString(),
@@ -1760,6 +1812,7 @@ function ModalCobro({
       numero_factura_dian:
         modoFactus || omitirFacturaPreventiva ? undefined : numeroFactura || undefined,
       valor_preventiva: (esPreventiva || esPeritaje) && !esCobroExento ? valorPreventivaNum : undefined,
+      descuento_autorizado: muestraDescuento && descuentoNum > 0 ? descuentoNum : undefined,
       desglose_mixto: desgloseParaEnviar,
       canal_transferencia: canalTransferencia || undefined,
       pagador_nombre: pagaOtraPersona ? pagadorNombre.trim() : undefined,
@@ -1940,6 +1993,56 @@ function ModalCobro({
                     <div className="mt-3 pt-3 border-t border-white border-opacity-30">
                       <p className="text-sm opacity-90 mb-1">TOTAL A COBRAR</p>
                       <p className="text-3xl font-bold">${formatCurrency(totalAjustado)}</p>
+                    </div>
+                  )}
+                </div>
+              ) : muestraDescuento ? (
+                <div>
+                  <p className="text-sm opacity-90 mb-3 text-center">
+                    Tarifa ${formatCurrency(Number(vehiculo.valor_rtm || 0))}
+                  </p>
+                  <label className="block" htmlFor="descuento-autorizado">
+                    <span className="block text-center text-xs font-semibold uppercase tracking-wide text-white/90">
+                      Descuento autorizado
+                    </span>
+                    <input
+                      id="descuento-autorizado"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={descuentoAutorizado}
+                      onChange={(e) => setDescuentoAutorizado(e.target.value.replace(/\D/g, '').slice(0, 9))}
+                      placeholder="0"
+                      aria-invalid={!descuentoListo}
+                      aria-describedby="descuento-autorizado-ayuda"
+                      className={`mt-1 w-full rounded-lg bg-white px-3 py-2 text-center text-3xl font-bold text-slate-900 outline-none ring-2 ${
+                        descuentoListo ? 'ring-transparent focus:ring-white/70' : 'ring-red-500'
+                      }`}
+                    />
+                  </label>
+                  <p
+                    id="descuento-autorizado-ayuda"
+                    className={`mt-2 text-center text-sm ${descuentoListo ? 'opacity-90' : 'font-semibold text-amber-100'}`}
+                  >
+                    {ayudaDescuento}
+                  </p>
+                  <div className="mt-3 border-t border-white/30 pt-3">
+                    <p className="text-sm opacity-90 mb-1">TOTAL A COBRAR</p>
+                    <p className="text-4xl font-bold">${formatCurrency(totalAjustado)}</p>
+                  </div>
+                  {!esCobroExento && vehiculo.tiene_soat && (
+                    <div className="mt-3">
+                      {clientePagaSOAT ? (
+                        <p className="text-sm opacity-90 flex items-center justify-center gap-1">
+                          <CheckCircle2 className="w-4 h-4" />
+                          Incluye comisión SOAT: ${formatCurrency(vehiculo.comision_soat)}
+                        </p>
+                      ) : (
+                        <p className="text-sm opacity-90 flex items-center justify-center gap-1">
+                          <XCircle className="w-4 h-4" />
+                          SIN comisión SOAT (cliente se retractó)
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>

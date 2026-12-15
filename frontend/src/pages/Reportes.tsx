@@ -977,6 +977,7 @@ export default function ReportesPage() {
         clienteNombre: v.cliente_nombre,
         clienteDocumento: v.cliente_documento,
         valorRTM: v.valor_rtm,
+        descuentoAutorizado: Number(v.descuento_autorizado || 0),
         comisionSOAT: comisionFinal,
         totalCobrado: v.total_cobrado,
         metodoPago: v.metodo_pago || 'efectivo',

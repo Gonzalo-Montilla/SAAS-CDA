@@ -72,6 +72,7 @@ def ensure_tenant_baseline_schema(db):
                 motocarro_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 preventiva_sin_factus BOOLEAN NOT NULL DEFAULT FALSE,
                 peritaje_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                descuento_caja_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 cuenta_principal_nombre VARCHAR(80),
                 sarlaft_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 sarlaft_mode VARCHAR(20) NOT NULL DEFAULT 'manual',
@@ -107,6 +108,7 @@ def ensure_tenant_baseline_schema(db):
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS motocarro_enabled BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS preventiva_sin_factus BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS peritaje_enabled BOOLEAN"))
+    db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS descuento_caja_enabled BOOLEAN"))
     db.execute(text("ALTER TABLE tenants ADD COLUMN IF NOT EXISTS cuenta_principal_nombre VARCHAR(80)"))
     # Una sola vez: filas NULL (columna recién creada) con tarifas de motocarro nacen encendidas.
     # No reescribir FALSE en arranques posteriores: el switch SaaS debe poder apagarse.
@@ -153,6 +155,7 @@ def ensure_tenant_baseline_schema(db):
     db.execute(text("UPDATE tenants SET motocarro_enabled = COALESCE(motocarro_enabled, FALSE)"))
     db.execute(text("UPDATE tenants SET preventiva_sin_factus = COALESCE(preventiva_sin_factus, FALSE)"))
     db.execute(text("UPDATE tenants SET peritaje_enabled = COALESCE(peritaje_enabled, FALSE)"))
+    db.execute(text("UPDATE tenants SET descuento_caja_enabled = COALESCE(descuento_caja_enabled, FALSE)"))
     db.execute(text("UPDATE tenants SET sarlaft_enabled = COALESCE(sarlaft_enabled, FALSE)"))
     db.execute(text("UPDATE tenants SET sarlaft_mode = COALESCE(NULLIF(sarlaft_mode, ''), 'manual')"))
     db.execute(text("UPDATE tenants SET pos_receipt_enabled = COALESCE(pos_receipt_enabled, FALSE)"))
@@ -179,6 +182,8 @@ def ensure_tenant_baseline_schema(db):
     db.execute(text("ALTER TABLE tenants ALTER COLUMN preventiva_sin_factus SET NOT NULL"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN peritaje_enabled SET DEFAULT FALSE"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN peritaje_enabled SET NOT NULL"))
+    db.execute(text("ALTER TABLE tenants ALTER COLUMN descuento_caja_enabled SET DEFAULT FALSE"))
+    db.execute(text("ALTER TABLE tenants ALTER COLUMN descuento_caja_enabled SET NOT NULL"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN sarlaft_enabled SET NOT NULL"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN sarlaft_mode SET NOT NULL"))
     db.execute(text("ALTER TABLE tenants ALTER COLUMN pos_receipt_enabled SET NOT NULL"))
@@ -372,6 +377,10 @@ def ensure_tenant_domain_schema(db):
     db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS reinspeccion_exenta BOOLEAN"))
     db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS recepcion_formato_extra_json JSONB"))
     db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS kilometraje VARCHAR(40)"))
+    db.execute(text("ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS descuento_autorizado NUMERIC(12,2)"))
+    db.execute(text("UPDATE vehiculos_proceso SET descuento_autorizado = COALESCE(descuento_autorizado, 0)"))
+    db.execute(text("ALTER TABLE vehiculos_proceso ALTER COLUMN descuento_autorizado SET DEFAULT 0"))
+    db.execute(text("ALTER TABLE vehiculos_proceso ALTER COLUMN descuento_autorizado SET NOT NULL"))
     db.execute(
         text(
             "ALTER TABLE vehiculos_proceso ADD COLUMN IF NOT EXISTS cliente_tipo_documento VARCHAR(10) NOT NULL DEFAULT 'CC'"

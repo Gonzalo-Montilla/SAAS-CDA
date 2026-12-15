@@ -218,6 +218,11 @@ class VehiculoCobro(BaseModel):
     registrado_sicov: bool = False
     registrado_indra: bool = False
     valor_preventiva: Optional[Decimal] = Field(None, ge=0, description="Valor manual para servicio PREVENTIVA")
+    descuento_autorizado: Optional[Decimal] = Field(
+        None,
+        ge=0,
+        description="Pesos de descuento autorizado al cobrar. Vacío o cero cobra la tarifa plena.",
+    )
     desglose_mixto: Optional[dict] = Field(None, description="Desglose de montos por método cuando metodo_pago='mixto'")
     canal_transferencia: Optional[str] = Field(
         None,
@@ -262,6 +267,7 @@ class VehiculoResponse(BaseModel):
     iva_valor_servicio: Optional[Decimal] = None
     valor_excluido_servicio: Optional[Decimal] = None
     valor_rtm: Decimal
+    descuento_autorizado: Decimal = Decimal("0")
     tiene_soat: bool
     comision_soat: Decimal
     total_cobrado: Decimal

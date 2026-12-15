@@ -43,6 +43,7 @@ from app.integrations.factus_emit import (
 from app.services.factus_tenant_settings import creds_complete_for_active_env
 from app.services import egreso_factura_soporte as factura_soporte_svc
 from app.services.tarifas_resolver import resolver_tarifa_vigente
+from app.services.descuento_caja import split_gravado_excluido
 
 router = APIRouter()
 REPORT_TZ = get_app_timezone()
@@ -246,6 +247,7 @@ def _calcular_iva_causado_vehiculo(
         )
 
     monto_servicio = Decimal(str(vehiculo.valor_rtm or 0))
+    descuento = Decimal(str(getattr(vehiculo, "descuento_autorizado", 0) or 0))
     if monto_servicio <= 0:
         return (Decimal("0"), Decimal("0"), Decimal("0"), "sin_servicio")
 
@@ -256,10 +258,14 @@ def _calcular_iva_causado_vehiculo(
 
     tarifa = _obtener_tarifa_referencia_para_vehiculo(db, vehiculo=vehiculo)
     if tarifa is not None:
-        suma_t = Decimal(str(tarifa.valor_rtm or 0)) + Decimal(str(tarifa.valor_terceros or 0))
-        if abs(suma_t - monto_servicio) <= Decimal("1"):
-            gravado = Decimal(str(tarifa.valor_rtm or 0))
-            excluido = Decimal(str(tarifa.valor_terceros or 0))
+        partido = split_gravado_excluido(
+            monto_cobrado=monto_servicio,
+            descuento=descuento,
+            valor_servicio=Decimal(str(tarifa.valor_rtm or 0)),
+            valor_terceros=Decimal(str(tarifa.valor_terceros or 0)),
+        )
+        if partido is not None:
+            gravado, excluido = partido
             fuente = "tarifa_historica"
         else:
             gravado = monto_servicio

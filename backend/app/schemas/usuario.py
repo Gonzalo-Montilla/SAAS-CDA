@@ -110,6 +110,10 @@ class UsuarioResponse(BaseModel):
         default=False,
         description="Si es true, el CDA puede registrar peritaje (solo lectura; lo enciende CDASoft).",
     )
+    tenant_descuento_caja_enabled: bool = Field(
+        default=False,
+        description="Si es true, Caja puede anotar un descuento en pesos al cobrar la RTM (solo lectura; lo enciende CDASoft).",
+    )
     tenant_cuenta_principal_nombre: str = Field(
         default="Cuenta principal",
         description="Nombre del banco o cuenta principal del CDA (p. ej. Bancolombia, Davivienda).",

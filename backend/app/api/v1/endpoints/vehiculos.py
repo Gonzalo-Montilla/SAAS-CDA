@@ -33,6 +33,12 @@ from app.core.sucursal_scope import es_gerente_o_admin
 from app.models.usuario import Usuario
 from app.models.tarifa import Tarifa, ComisionSOAT
 from app.services.tarifas_resolver import resolver_comision_soat, resolver_tarifa_vigente
+from app.services.descuento_caja import (
+    DescuentoCajaError,
+    normalizar_descuento_autorizado,
+    split_gravado_excluido,
+    validar_descuento_caja,
+)
 from app.models.tenant import Tenant
 from app.services.motocarro_alcance import exigir_motocarro_habilitado, tenant_inspecciona_motocarro
 from app.models.vehiculo import VehiculoProceso, EstadoVehiculo, MetodoPago
@@ -2952,6 +2958,7 @@ def _calcular_snapshot_iva_servicio(
     - valor excluido/no gravado
     """
     monto_servicio = Decimal(str(vehiculo.valor_rtm or 0))
+    descuento = Decimal(str(getattr(vehiculo, "descuento_autorizado", 0) or 0))
     if monto_servicio <= 0:
         return (Decimal("0.00"), Decimal("0.00"), Decimal("0.00"))
 
@@ -2971,14 +2978,23 @@ def _calcular_snapshot_iva_servicio(
                 sucursal_id=getattr(vehiculo, "sucursal_id", None),
             )
             suma_t = Decimal(str(t_row.valor_rtm or 0)) + Decimal(str(t_row.valor_terceros or 0))
-            if abs(suma_t - monto_servicio) <= Decimal("1"):
+            if abs(suma_t - (monto_servicio + descuento)) <= Decimal("1"):
                 tarifa_base = t_row
         except HTTPException:
             tarifa_base = None
 
     if tarifa_base is not None:
-        gravado = Decimal(str(tarifa_base.valor_rtm or 0))
-        excluido = Decimal(str(tarifa_base.valor_terceros or 0))
+        partido = split_gravado_excluido(
+            monto_cobrado=monto_servicio,
+            descuento=descuento,
+            valor_servicio=Decimal(str(tarifa_base.valor_rtm or 0)),
+            valor_terceros=Decimal(str(tarifa_base.valor_terceros or 0)),
+        )
+        if partido is None:
+            gravado = monto_servicio
+            excluido = Decimal("0")
+        else:
+            gravado, excluido = partido
     else:
         # Fallback seguro: si no hay desglose confiable, tratar todo como gravado.
         gravado = monto_servicio
@@ -4196,6 +4212,46 @@ def cobrar_vehiculo(
             fs is not None and creds_complete_for_active_env(fs) and range_id_cobro is not None
         )
 
+        aplica_descuento_rtm = (
+            not es_cobro_exento
+            and not es_peritaje_cobro
+            and (vehiculo.tipo_vehiculo or "").strip().lower() != "preventiva"
+        )
+        tarifa_descuento: Tarifa | None = None
+        try:
+            descuento_pedido = normalizar_descuento_autorizado(cobro_data.descuento_autorizado)
+            if descuento_pedido > 0 and aplica_descuento_rtm:
+                try:
+                    tarifa_descuento = calcular_tarifa_por_antiguedad(
+                        vehiculo.ano_modelo,
+                        vehiculo.tipo_vehiculo,
+                        current_user.tenant_id,
+                        db,
+                        sucursal_id=getattr(vehiculo, "sucursal_id", None) or active_sucursal_id,
+                    )
+                except HTTPException:
+                    tarifa_descuento = None
+            if descuento_pedido > 0 and aplica_descuento_rtm and tarifa_descuento is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="No hay tarifa vigente para esta placa. Cobra el valor pleno.",
+                )
+            descuento_aplicado = validar_descuento_caja(
+                habilitado=bool(getattr(tenant_row, "descuento_caja_enabled", False)),
+                descuento=descuento_pedido,
+                aplica_rtm=aplica_descuento_rtm,
+                factura_electronica=bool(modo_factus),
+                valor_pleno=Decimal(str(vehiculo.valor_rtm or 0)),
+                valor_servicio=Decimal(str(tarifa_descuento.valor_rtm if tarifa_descuento is not None else 0)),
+                valor_terceros=Decimal(str(tarifa_descuento.valor_terceros if tarifa_descuento is not None else 0)),
+            )
+        except DescuentoCajaError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=exc.detail) from exc
+        if descuento_aplicado > 0:
+            vehiculo.valor_rtm = Decimal(str(vehiculo.valor_rtm or 0)) - descuento_aplicado
+            vehiculo.total_cobrado = Decimal(str(vehiculo.valor_rtm)) + Decimal(str(vehiculo.comision_soat or 0))
+        vehiculo.descuento_autorizado = descuento_aplicado
+
         tarifa_emit: Tarifa | None = None
         if es_reinspeccion_exenta:
             vehiculo.numero_factura_dian = (
@@ -4539,6 +4595,7 @@ def cobrar_vehiculo(
                 "monto_total": float(vehiculo.total_cobrado),
                 "tiene_soat": bool(vehiculo.tiene_soat),
                 "comision_soat": float(vehiculo.comision_soat or 0),
+                "descuento_autorizado": float(getattr(vehiculo, "descuento_autorizado", 0) or 0),
                 "es_pago_mixto": metodo_pago == "mixto",
                 "reinspeccion_exenta": es_reinspeccion_exenta,
                 "reinspeccion_intento": int(vehiculo.reinspeccion_intento or 1),

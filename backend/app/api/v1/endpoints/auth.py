@@ -347,6 +347,7 @@ def get_current_user_info(
         tenant_motocarro_enabled=bool(getattr(tenant, "motocarro_enabled", False)),
         tenant_preventiva_sin_factus=bool(getattr(tenant, "preventiva_sin_factus", False)),
         tenant_peritaje_enabled=bool(getattr(tenant, "peritaje_enabled", False)),
+        tenant_descuento_caja_enabled=bool(getattr(tenant, "descuento_caja_enabled", False)),
         tenant_cuenta_principal_nombre=nombre_cuenta_principal(tenant),
     )
 

@@ -62,8 +62,10 @@ class VehiculoProceso(Base):
     cliente_direccion = Column(String(300), nullable=True)
     cliente_factus_municipality_id = Column(Integer, nullable=True)
     
-    # Servicio RTM
+    # Servicio RTM. Después del cobro, si hubo descuento, aquí queda el valor cobrado.
     valor_rtm = Column(Numeric(10, 2), nullable=False)
+    # Pesos rebajados al cobrar. Cero si no hubo descuento. La tarifa de lista no se toca.
+    descuento_autorizado = Column(Numeric(12, 2), nullable=False, default=0)
     
     # SOAT
     tiene_soat = Column(Boolean, default=False, nullable=False)

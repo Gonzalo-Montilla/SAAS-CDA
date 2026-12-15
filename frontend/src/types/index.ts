@@ -87,6 +87,8 @@ export interface Usuario {
   tenant_preventiva_sin_factus?: boolean;
   /** Solo lectura: CDASoft enciende el peritaje. El CDA no lo configura. */
   tenant_peritaje_enabled?: boolean;
+  /** Solo lectura: CDASoft enciende el descuento en caja. El CDA no lo configura. */
+  tenant_descuento_caja_enabled?: boolean;
   /** Banco o nombre de la cuenta principal del CDA (transferencias y recaudo). */
   tenant_cuenta_principal_nombre?: string | null;
 }
@@ -130,6 +132,7 @@ export interface SaaSTenantSummary {
   motocarro_enabled?: boolean;
   preventiva_sin_factus?: boolean;
   peritaje_enabled?: boolean;
+  descuento_caja_enabled?: boolean;
   sarlaft_mode: 'manual' | 'api' | string;
   /** null = default global; 0 = ilimitado; >0 = MB de este CDA */
   documentos_quota_mb?: number | null;
@@ -1009,6 +1012,8 @@ export interface Vehiculo {
   /** Municipio Factus del cliente (id numérico), opcional. */
   cliente_factus_municipality_id?: number | null;
   valor_rtm: number;
+  /** Pesos rebajados al cobrar. Cero si no hubo descuento. */
+  descuento_autorizado?: number;
   tiene_soat: boolean;
   comision_soat: number;
   total_cobrado: number;
@@ -1130,6 +1135,7 @@ export interface VehiculoCobro {
   registrado_sicov: boolean;
   registrado_indra: boolean;
   valor_preventiva?: number;
+  descuento_autorizado?: number;
   desglose_mixto?: Record<string, number>;
   canal_transferencia?: string;
   pagador_nombre?: string;
