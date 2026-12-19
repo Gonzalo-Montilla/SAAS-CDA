@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from app.api.v1.endpoints.whatsapp import challenge_verificacion_webhook
 from app.integrations.whatsapp_client import build_template_payload
 from app.services.whatsapp_pack import PACK
 from app.services.whatsapp_tenant import (
@@ -503,3 +504,16 @@ def test_asistente_pago_y_precio_disclaimer(monkeypatch):
     assert "preferir" in low_c
     assert "agendar" in low_c
     assert "https://www.cdasoft.com.co/agendar/demo" in cierre
+
+
+def test_meta_webhook_devuelve_el_challenge_si_el_token_coincide():
+    assert (
+        challenge_verificacion_webhook("subscribe", "token-lab", "1158201444", "token-lab")
+        == "1158201444"
+    )
+
+
+def test_meta_webhook_rechaza_token_distinto_o_vacio():
+    assert challenge_verificacion_webhook("subscribe", "otro", "1158201444", "token-lab") is None
+    assert challenge_verificacion_webhook("subscribe", "token-lab", "1158201444", "") is None
+    assert challenge_verificacion_webhook("unsubscribe", "token-lab", "1158201444", "token-lab") is None

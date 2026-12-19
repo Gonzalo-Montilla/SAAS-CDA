@@ -32,6 +32,8 @@ export interface WhatsAppSettings {
   asistente_habilitado: boolean;
   listo_para_enviar: boolean;
   webhook_url: string | null;
+  webhook_verify_configured: boolean;
+  webhook_verify_token: string | null;
   last_error: string | null;
   last_ok_at: string | null;
 }

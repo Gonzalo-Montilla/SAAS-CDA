@@ -363,6 +363,8 @@ class Settings(BaseSettings):
     XAI_OUTPUT_USD_PER_MILLION: float = Field(default=2.50, ge=0.0, env="XAI_OUTPUT_USD_PER_MILLION")
     XAI_TARJETA_FALLBACK_USD: float = Field(default=0.008, ge=0.0, env="XAI_TARJETA_FALLBACK_USD")
     XAI_WHATSAPP_FALLBACK_USD: float = Field(default=0.0004, ge=0.0, env="XAI_WHATSAPP_FALLBACK_USD")
+    # Mismo texto que se pega en Meta al guardar el webhook. Vacío = la verificación falla.
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN: str = Field(default="", env="WHATSAPP_WEBHOOK_VERIFY_TOKEN")
 
     # e-Misión Integra — nómina electrónica (corte 3). Corte 1 no las usa; deben existir
     # para que el .env no tumbe el arranque (extra_forbidden).

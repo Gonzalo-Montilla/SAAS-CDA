@@ -40,6 +40,8 @@ class WhatsAppSettingsOut(BaseModel):
     asistente_habilitado: bool = False
     listo_para_enviar: bool
     webhook_url: Optional[str] = None
+    webhook_verify_configured: bool = False
+    webhook_verify_token: Optional[str] = None
     last_error: Optional[str] = None
     last_ok_at: Optional[datetime] = None
 

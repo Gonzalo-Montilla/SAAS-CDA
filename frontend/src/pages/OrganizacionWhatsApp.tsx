@@ -49,7 +49,7 @@ function mensajeErrorWhatsApp(raw: string | null | undefined): string {
     return 'Meta aún no puede enviar esa plantilla. Si acaba de editarla, queda en Pending: espere Approved otra vez y reintente. No hay que crearla de nuevo.';
   }
   if (low.includes('paused') || low.includes('disabled')) {
-    return 'La plantilla está pausada o deshabilitada en Meta. Revísela en 360dialog.';
+    return 'La plantilla está pausada o deshabilitada en Meta. Revísela en el administrador de WhatsApp.';
   }
   try {
     const parsed = JSON.parse(texto) as { error?: { message?: string; error_data?: { details?: string } } };
@@ -217,7 +217,7 @@ export default function OrganizacionWhatsApp() {
       }
     },
     onError: () => {
-      showToast('error', 'Plantillas de campaña', 'No se pudieron crear en 360dialog.');
+      showToast('error', 'Plantillas de campaña', 'No se pudieron crear las plantillas.');
     },
   });
 
@@ -305,7 +305,9 @@ export default function OrganizacionWhatsApp() {
         <div>
           <p className="text-sm font-semibold text-slate-800">1. Conectar el número</p>
           <p className="text-xs text-slate-500 mt-0.5">
-            Pegue la API key de 360dialog del CDA. Luego marque el canal y guarde.
+            {proveedor === 'cloud_api'
+              ? 'En Meta Cloud API pegue Phone number ID, WABA ID y el token permanente. Luego marque el canal y guarde.'
+              : 'Pegue la API key de 360dialog del CDA. Luego marque el canal y guarde.'}
           </p>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
@@ -347,7 +349,8 @@ export default function OrganizacionWhatsApp() {
               />
             </label>
             <label className="block text-sm">
-              <span className="font-semibold text-slate-700">WABA ID (opcional)</span>
+              <span className="font-semibold text-slate-700">WABA ID</span>
+              <span className="block text-xs font-normal text-slate-500">Hace falta para crear las plantillas en Meta.</span>
               <input className={fieldClass()} value={wabaId} onChange={(e) => setWabaId(e.target.value)} autoComplete="off" />
             </label>
             <label className="block text-sm sm:col-span-2">
@@ -417,7 +420,7 @@ export default function OrganizacionWhatsApp() {
               <span className="font-semibold">Vencimientos</span>
               <span className="block text-xs text-slate-500">
                 RTM: WhatsApp a 30 días, 2 días y vencido+1. Preventiva: 7, 2 y vencido+1. Nunca se mezclan.
-                El correo de RTM también sale a 15 y 8 días. Las plantillas vencidas hay que crearlas en 360dialog
+                El correo de RTM también sale a 15 y 8 días. Las plantillas vencidas hay que crearlas en Meta
                 (Utility, español): cdasoft_rtm_vencida y cdasoft_preventiva_vencida.
               </span>
             </span>
@@ -450,20 +453,46 @@ export default function OrganizacionWhatsApp() {
             </span>
           </label>
         </div>
-        {asistenteHabilitado && data?.webhook_url ? (
-          <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
-            <p className="text-xs font-semibold text-slate-700">Webhook para 360dialog</p>
-            <p className="text-xs text-slate-500 mt-0.5">
-              En 360dialog, URL de webhook de este CDA. Sin esto el asistente no recibe el mensaje.
+        {data?.webhook_url && (proveedor === 'cloud_api' || asistenteHabilitado) ? (
+          <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 space-y-2">
+            <p className="text-xs font-semibold text-slate-700">
+              {proveedor === 'cloud_api' ? 'Webhook para Meta' : 'Webhook para 360dialog'}
             </p>
-            <p className="mt-1 text-xs font-mono break-all text-slate-800">{data.webhook_url}</p>
+            <p className="text-xs text-slate-500">
+              {proveedor === 'cloud_api'
+                ? 'En Meta, URL de devolución de llamada de este CDA. El certificado de cliente se deja apagado. Después de verificar, suscriba el campo messages.'
+                : 'En 360dialog, URL de webhook de este CDA. Sin esto el asistente no recibe el mensaje.'}
+            </p>
+            <p className="text-xs font-mono break-all text-slate-800">{data.webhook_url}</p>
             <button
               type="button"
-              className="mt-2 text-xs font-semibold text-primary-700 hover:underline"
+              className="text-xs font-semibold text-primary-700 hover:underline"
               onClick={() => navigator.clipboard.writeText(data.webhook_url || '')}
             >
               Copiar URL
             </button>
+            {proveedor === 'cloud_api' ? (
+              data.webhook_verify_configured && data.webhook_verify_token ? (
+                <div>
+                  <p className="text-xs font-semibold text-slate-700">Token de verificación</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    El mismo texto se pega en Meta. No es el access token del número.
+                  </p>
+                  <p className="mt-1 text-xs font-mono break-all text-slate-800">{data.webhook_verify_token}</p>
+                  <button
+                    type="button"
+                    className="mt-2 text-xs font-semibold text-primary-700 hover:underline"
+                    onClick={() => navigator.clipboard.writeText(data.webhook_verify_token || '')}
+                  >
+                    Copiar token
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs text-amber-800">
+                  Falta el token de verificación en el servidor. Sin eso Meta no puede guardar el webhook.
+                </p>
+              )
+            ) : null}
           </div>
         ) : null}
       </section>
@@ -488,7 +517,7 @@ export default function OrganizacionWhatsApp() {
         onToggle={(e) => setOpenPack((e.target as HTMLDetailsElement).open)}
       >
         <summary className="cursor-pointer list-none px-4 py-3 flex items-center justify-between gap-2 text-sm font-semibold text-slate-800 hover:bg-slate-50">
-          <span>3. Crear plantillas en 360dialog</span>
+          <span>3. Crear plantillas en {proveedor === 'cloud_api' ? 'Meta' : '360dialog'}</span>
           <ChevronDown className={`w-4 h-4 text-slate-500 transition ${openPack ? 'rotate-180' : ''}`} />
         </summary>
         <div className="px-4 pb-4 space-y-3 border-t border-slate-100">
@@ -504,12 +533,14 @@ export default function OrganizacionWhatsApp() {
               disabled={campanaTplMutation.isLoading || !(data?.dialog360_api_key_configured || data?.access_token_configured)}
               onClick={() => {
                 const ok = window.confirm(
-                  'Se van a crear o reenviar en 360dialog las plantillas MARKETING de campañas (inactivos, temporada y jornada, botón Agendar, idioma es). Lista Excel usa cdasoft_campana_jornada: «Hola (nombre), le escribe (CDA). (motivo). Pulse Agendar». Hay que esperar Approved. ¿Continuar?',
+                  `Se van a crear o reenviar en ${proveedor === 'cloud_api' ? 'Meta' : '360dialog'} las plantillas MARKETING de campañas (inactivos, temporada y jornada, botón Agendar, idioma es). Lista Excel usa cdasoft_campana_jornada: «Hola (nombre), le escribe (CDA). (motivo). Pulse Agendar». Hay que esperar Approved. ¿Continuar?`,
                 );
                 if (ok) campanaTplMutation.mutate();
               }}
             >
-              {campanaTplMutation.isLoading ? 'Creando en 360dialog…' : 'Crear plantillas de campañas'}
+              {campanaTplMutation.isLoading
+                ? `Creando en ${proveedor === 'cloud_api' ? 'Meta' : '360dialog'}…`
+                : 'Crear plantillas de campañas'}
             </button>
             <p className="text-xs text-slate-500">
               Inactivos, temporada y jornada comercial. RTM por vencer usa{' '}
@@ -614,7 +645,7 @@ export default function OrganizacionWhatsApp() {
         </summary>
         <div className="px-4 pb-4 border-t border-slate-100">
           <p className="text-xs text-slate-500 pt-3 mb-3">
-            Déjelo como está si copió los nombres de arriba. Solo cámbielo si en 360dialog la plantilla se llama
+            Déjelo como está si copió los nombres de arriba. Solo cámbielo si en Meta la plantilla se llama
             distinto.
           </p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

@@ -155,6 +155,8 @@ def row_to_out(row: TenantWhatsAppSettings) -> WhatsAppSettingsOut:
         webhook_url=(
             f"{settings.BACKEND_PUBLIC_BASE_URL.rstrip('/')}/api/v1/whatsapp/webhook/{row.tenant_id}"
         ),
+        webhook_verify_configured=bool((settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN or "").strip()),
+        webhook_verify_token=(settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN or "").strip() or None,
         last_error=row.last_error,
         last_ok_at=row.last_ok_at,
     )
@@ -1059,7 +1061,7 @@ def crear_plantillas_campana(db: Session, tenant_id: UUID) -> WhatsAppPlantillas
                 WhatsAppPlantillaCrearItem(
                     nombre=nombre,
                     status="exists",
-                    message=f"Ya está en 360dialog ({estado}).",
+                    message=f"Ya está en Meta ({estado}).",
                 )
             )
             continue
