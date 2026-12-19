@@ -118,6 +118,20 @@ export interface WhatsAppPlantillasCrearOut {
   items: WhatsAppPlantillaCrearItem[];
 }
 
+export interface WhatsAppPlantillaEstadoItem {
+  nombre: string;
+  estado: string;
+  etiqueta: string;
+  idioma?: string | null;
+  motivo?: string | null;
+}
+
+export interface WhatsAppPlantillasEstadoOut {
+  ok: boolean;
+  message: string;
+  items: WhatsAppPlantillaEstadoItem[];
+}
+
 export const whatsappApi = {
   getSettings: async (): Promise<WhatsAppSettings> => {
     const { data } = await apiClient.get<WhatsAppSettings>('/whatsapp/settings');
@@ -141,6 +155,10 @@ export const whatsappApi = {
   },
   crearPlantillasCampana: async (): Promise<WhatsAppPlantillasCrearOut> => {
     const { data } = await apiClient.post<WhatsAppPlantillasCrearOut>('/whatsapp/plantillas-campana');
+    return data;
+  },
+  estadoPlantillas: async (): Promise<WhatsAppPlantillasEstadoOut> => {
+    const { data } = await apiClient.get<WhatsAppPlantillasEstadoOut>('/whatsapp/plantillas-estado');
     return data;
   },
 };

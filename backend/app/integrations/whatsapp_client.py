@@ -210,26 +210,60 @@ def _headers_dialog360(api_key: str) -> dict[str, str]:
     return {"D360-API-KEY": api_key, "Content-Type": "application/json"}
 
 
-def listar_plantillas_dialog360(*, api_key: str, timeout: float = 20.0) -> tuple[list[dict], WhatsAppApiResult]:
-    url = f"{DIALOG360_BASE}/message_templates"
-    params = {"fields": "id,name,status,language,category,rejected_reason", "limit": 100}
+def _filas_y_siguiente(data: object) -> tuple[list[dict], str | None]:
+    rows: list[dict] = []
+    siguiente = None
+    if isinstance(data, dict) and isinstance(data.get("data"), list):
+        rows = [x for x in data["data"] if isinstance(x, dict)]
+        paging = data.get("paging")
+        if isinstance(paging, dict):
+            nxt = str(paging.get("next") or "").strip()
+            siguiente = nxt or None
+    elif isinstance(data, list):
+        rows = [x for x in data if isinstance(x, dict)]
+    return rows, siguiente
+
+
+def _listar_plantillas_paginado(
+    *,
+    url: str,
+    headers: dict[str, str],
+    params: dict | None,
+    timeout: float,
+) -> tuple[list[dict], WhatsAppApiResult]:
+    rows: list[dict] = []
+    actual = url
+    query = params
     try:
         with httpx.Client(timeout=timeout) as client:
-            resp = client.get(url, headers=_headers_dialog360(api_key), params=params)
+            for _ in range(5):
+                resp = client.get(actual, headers=headers, params=query)
+                if resp.status_code >= 400:
+                    return [], WhatsAppApiResult(
+                        ok=False, status_code=resp.status_code, error=_truncate_error(resp.text)
+                    )
+                try:
+                    data = resp.json()
+                except Exception:
+                    data = None
+                pagina, siguiente = _filas_y_siguiente(data)
+                rows.extend(pagina)
+                if not siguiente:
+                    return rows, WhatsAppApiResult(ok=True, status_code=resp.status_code)
+                actual = siguiente
+                query = None
     except Exception as exc:
         return [], WhatsAppApiResult(ok=False, status_code=0, error=str(exc)[:500])
-    if resp.status_code >= 400:
-        return [], WhatsAppApiResult(ok=False, status_code=resp.status_code, error=_truncate_error(resp.text))
-    rows: list[dict] = []
-    try:
-        data = resp.json()
-        if isinstance(data, dict) and isinstance(data.get("data"), list):
-            rows = [x for x in data["data"] if isinstance(x, dict)]
-        elif isinstance(data, list):
-            rows = [x for x in data if isinstance(x, dict)]
-    except Exception:
-        rows = []
-    return rows, WhatsAppApiResult(ok=True, status_code=resp.status_code)
+    return rows, WhatsAppApiResult(ok=True, status_code=200)
+
+
+def listar_plantillas_dialog360(*, api_key: str, timeout: float = 20.0) -> tuple[list[dict], WhatsAppApiResult]:
+    return _listar_plantillas_paginado(
+        url=f"{DIALOG360_BASE}/message_templates",
+        headers=_headers_dialog360(api_key),
+        params={"fields": "id,name,status,language,category,rejected_reason", "limit": 100},
+        timeout=timeout,
+    )
 
 
 def crear_plantilla_dialog360(*, api_key: str, payload: dict, timeout: float = 30.0) -> WhatsAppApiResult:
@@ -264,27 +298,12 @@ def editar_plantilla_dialog360(*, api_key: str, template_id: str, payload: dict,
 
 
 def listar_plantillas_cloud_api(*, waba_id: str, access_token: str, timeout: float = 20.0) -> tuple[list[dict], WhatsAppApiResult]:
-    url = f"{GRAPH_BASE}/{waba_id.strip()}/message_templates"
-    params = {"fields": "id,name,status,language,category,rejected_reason", "limit": 100}
-    try:
-        with httpx.Client(timeout=timeout) as client:
-            resp = client.get(
-                url,
-                headers={"Authorization": f"Bearer {access_token}"},
-                params=params,
-            )
-    except Exception as exc:
-        return [], WhatsAppApiResult(ok=False, status_code=0, error=str(exc)[:500])
-    if resp.status_code >= 400:
-        return [], WhatsAppApiResult(ok=False, status_code=resp.status_code, error=_truncate_error(resp.text))
-    rows: list[dict] = []
-    try:
-        data = resp.json()
-        if isinstance(data, dict) and isinstance(data.get("data"), list):
-            rows = [x for x in data["data"] if isinstance(x, dict)]
-    except Exception:
-        rows = []
-    return rows, WhatsAppApiResult(ok=True, status_code=resp.status_code)
+    return _listar_plantillas_paginado(
+        url=f"{GRAPH_BASE}/{waba_id.strip()}/message_templates",
+        headers={"Authorization": f"Bearer {access_token}"},
+        params={"fields": "id,name,status,language,category,rejected_reason", "limit": 100},
+        timeout=timeout,
+    )
 
 
 def crear_plantilla_cloud_api(*, waba_id: str, access_token: str, payload: dict, timeout: float = 30.0) -> WhatsAppApiResult:

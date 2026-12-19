@@ -16,6 +16,7 @@ from app.models.usuario import Usuario
 from app.schemas.whatsapp import (
     WhatsAppPackItem,
     WhatsAppPlantillasCrearOut,
+    WhatsAppPlantillasEstadoOut,
     WhatsAppSettingsOut,
     WhatsAppSettingsUpdate,
     WhatsAppTestConnectionResult,
@@ -26,6 +27,7 @@ from app.services.whatsapp_asistente import procesar_inbound
 from app.services.whatsapp_pack import PACK
 from app.services.whatsapp_tenant import (
     apply_settings_update,
+    consultar_estado_plantillas,
     crear_plantillas_campana,
     enviar_prueba_calidad,
     get_or_create_settings_row,
@@ -101,6 +103,14 @@ def post_whatsapp_plantillas_campana(
     current_user: Usuario = Depends(get_gerente),
 ):
     return crear_plantillas_campana(db, current_user.tenant_id)
+
+
+@router.get("/plantillas-estado", response_model=WhatsAppPlantillasEstadoOut)
+def get_whatsapp_plantillas_estado(
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_gerente),
+):
+    return consultar_estado_plantillas(db, current_user.tenant_id)
 
 
 def challenge_verificacion_webhook(

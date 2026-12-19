@@ -26,7 +26,9 @@ from app.integrations.whatsapp_client import (
 from app.models.whatsapp import TenantWhatsAppEnvio, TenantWhatsAppSettings
 from app.schemas.whatsapp import (
     WhatsAppPlantillaCrearItem,
+    WhatsAppPlantillaEstadoItem,
     WhatsAppPlantillasCrearOut,
+    WhatsAppPlantillasEstadoOut,
     WhatsAppSettingsOut,
     WhatsAppSettingsUpdate,
     WhatsAppTestConnectionResult,
@@ -1176,3 +1178,118 @@ def crear_plantillas_campana(db: Session, tenant_id: UUID) -> WhatsAppPlantillas
         row.plantilla_campana_temporada = "cdasoft_campana_jornada"
     db.commit()
     return WhatsAppPlantillasCrearOut(ok=ok, message=message, items=salidas)
+
+
+_ETIQUETA_ESTADO = {
+    "APPROVED": ("aprobada", "Aprobada"),
+    "PENDING": ("revision", "En revisión"),
+    "REJECTED": ("rechazada", "Rechazada"),
+    "PAUSED": ("pausada", "Pausada"),
+    "DISABLED": ("deshabilitada", "Deshabilitada"),
+    "IN_APPEAL": ("apelacion", "En apelación"),
+    "PENDING_DELETION": ("eliminada", "Eliminada"),
+    "DELETED": ("eliminada", "Eliminada"),
+    "LIMIT_EXCEEDED": ("tope", "Tope de Meta"),
+}
+
+
+def etiqueta_estado_plantilla(status: str | None) -> tuple[str, str]:
+    clave = (status or "").strip().upper()
+    if not clave:
+        return "sin_crear", "Sin crear"
+    return _ETIQUETA_ESTADO.get(clave, ("otro", clave.replace("_", " ").capitalize()))
+
+
+def elegir_fila_plantilla(filas: list[dict], nombre: str) -> dict | None:
+    """Si es o es_CO ya está aprobada, esa gana: el envío prueba esos dos idiomas."""
+    objetivo = (nombre or "").strip().lower()
+    candidatas = [
+        fila
+        for fila in filas
+        if str(fila.get("name") or "").strip().lower() == objetivo
+    ]
+    if not candidatas:
+        return None
+
+    def idioma(fila: dict) -> str:
+        return str(fila.get("language") or "").strip()
+
+    def estado(fila: dict) -> str:
+        return str(fila.get("status") or "").strip().upper()
+
+    aprobadas = [fila for fila in candidatas if estado(fila) == "APPROVED"]
+    base = aprobadas or candidatas
+    for codigo in ("es", "es_CO"):
+        for fila in base:
+            if idioma(fila) == codigo:
+                return fila
+    return base[0]
+
+
+def consultar_estado_plantillas(db: Session, tenant_id: UUID) -> WhatsAppPlantillasEstadoOut:
+    from app.services.whatsapp_pack import PACK
+
+    row = get_or_create_settings_row(db, tenant_id)
+    if not creds_listas(row) or not row.habilitado:
+        return WhatsAppPlantillasEstadoOut(
+            ok=False,
+            message="Conecte el WhatsApp del CDA antes de ver el estado.",
+            items=[],
+        )
+    proveedor = (row.proveedor or "cloud_api").strip()
+    if proveedor == "dialog360":
+        key = decrypt_secret(row.dialog360_api_key_encrypted)
+        if not key:
+            return WhatsAppPlantillasEstadoOut(
+                ok=False,
+                message="No se pudo descifrar la API key de 360dialog.",
+                items=[],
+            )
+        filas, list_result = listar_plantillas_dialog360(api_key=key)
+    else:
+        token = decrypt_secret(row.access_token_encrypted)
+        waba = (row.waba_id or "").strip()
+        if not token or not waba:
+            return WhatsAppPlantillasEstadoOut(
+                ok=False,
+                message="Para ver el estado en Meta hace falta el WABA ID y el token.",
+                items=[],
+            )
+        filas, list_result = listar_plantillas_cloud_api(waba_id=waba, access_token=token)
+    if not list_result.ok:
+        return WhatsAppPlantillasEstadoOut(
+            ok=False,
+            message=resumir_error_whatsapp(list_result.error) or "No se pudo consultar el estado de las plantillas.",
+            items=[],
+        )
+    items: list[WhatsAppPlantillaEstadoItem] = []
+    for pack in PACK:
+        fila = elegir_fila_plantilla(filas, pack["nombre"])
+        if fila is None:
+            items.append(
+                WhatsAppPlantillaEstadoItem(
+                    nombre=pack["nombre"],
+                    estado="sin_crear",
+                    etiqueta="Sin crear",
+                )
+            )
+            continue
+        estado, etiqueta = etiqueta_estado_plantilla(str(fila.get("status") or ""))
+        motivo = str(fila.get("rejected_reason") or "").strip()
+        if estado != "rechazada" or motivo.upper() in {"", "NONE"}:
+            motivo = ""
+        items.append(
+            WhatsAppPlantillaEstadoItem(
+                nombre=pack["nombre"],
+                estado=estado,
+                etiqueta=etiqueta,
+                idioma=str(fila.get("language") or "").strip() or None,
+                motivo=motivo or None,
+            )
+        )
+    aprobadas = sum(1 for item in items if item.estado == "aprobada")
+    return WhatsAppPlantillasEstadoOut(
+        ok=True,
+        message=f"{aprobadas} de {len(items)} plantillas aprobadas.",
+        items=items,
+    )

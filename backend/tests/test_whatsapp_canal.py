@@ -8,6 +8,8 @@ from app.services.whatsapp_tenant import (
     creds_listas,
     listo_para_calidad,
     listo_para_operativo,
+    elegir_fila_plantilla,
+    etiqueta_estado_plantilla,
     resumir_error_whatsapp,
 )
 from app.utils.whatsapp_phone import normalizar_celular_co
@@ -546,3 +548,21 @@ def test_envio_cloud_api_no_usa_la_llave_de_360dialog():
     row.proveedor = "dialog360"
     row.dialog360_api_key_encrypted = None
     assert creds_listas(row) is False
+
+
+def test_estado_plantilla_aprobada_si_es_co_ya_paso():
+    filas = [
+        {"name": "cdasoft_bienvenida", "language": "es", "status": "PENDING"},
+        {"name": "cdasoft_bienvenida", "language": "es_CO", "status": "APPROVED"},
+    ]
+    elegida = elegir_fila_plantilla(filas, "cdasoft_bienvenida")
+    assert elegida is not None
+    assert elegida["language"] == "es_CO"
+    assert etiqueta_estado_plantilla(elegida["status"]) == ("aprobada", "Aprobada")
+
+
+def test_estado_plantilla_sin_crear_y_rechazada():
+    assert elegir_fila_plantilla([], "cdasoft_rtm") is None
+    assert etiqueta_estado_plantilla(None) == ("sin_crear", "Sin crear")
+    assert etiqueta_estado_plantilla("REJECTED") == ("rechazada", "Rechazada")
+    assert etiqueta_estado_plantilla("PENDING") == ("revision", "En revisión")

@@ -131,3 +131,17 @@ class WhatsAppPlantillasCrearOut(BaseModel):
     ok: bool
     message: str
     items: list[WhatsAppPlantillaCrearItem]
+
+
+class WhatsAppPlantillaEstadoItem(BaseModel):
+    nombre: str
+    estado: str
+    etiqueta: str
+    idioma: Optional[str] = None
+    motivo: Optional[str] = None
+
+
+class WhatsAppPlantillasEstadoOut(BaseModel):
+    ok: bool
+    message: str
+    items: list[WhatsAppPlantillaEstadoItem]

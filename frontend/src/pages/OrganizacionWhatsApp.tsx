@@ -5,6 +5,7 @@ import {
   whatsappApi,
   type WhatsAppEventoPrueba,
   type WhatsAppPackItem,
+  type WhatsAppPlantillaEstadoItem,
   type WhatsAppProveedor,
   type WhatsAppSettingsUpdatePayload,
 } from '../api/whatsapp';
@@ -75,6 +76,14 @@ function mensajeErrorWhatsApp(raw: string | null | undefined): string {
   return texto.length > 280 ? `${texto.slice(0, 277)}…` : texto;
 }
 
+function claseEstadoPlantilla(estado: string): string {
+  if (estado === 'aprobada') return 'bg-emerald-50 text-emerald-800';
+  if (estado === 'revision') return 'bg-amber-50 text-amber-800';
+  if (estado === 'rechazada') return 'bg-red-50 text-red-700';
+  if (estado === 'sin_crear') return 'bg-slate-100 text-slate-600';
+  return 'bg-slate-100 text-slate-700';
+}
+
 function textoParaCopiar(item: WhatsAppPackItem): string {
   const categoria = item.grupo === 'calidad' || item.grupo === 'campanas' ? 'Marketing' : 'Utility';
   return [
@@ -129,6 +138,8 @@ export default function OrganizacionWhatsApp() {
   const [openNombres, setOpenNombres] = useState(false);
   const [packAbierta, setPackAbierta] = useState<string | null>(null);
   const [copiada, setCopiada] = useState<string | null>(null);
+  const [estadosPlantilla, setEstadosPlantilla] = useState<Record<string, WhatsAppPlantillaEstadoItem>>({});
+  const [estadoPlantillasMsg, setEstadoPlantillasMsg] = useState('');
 
   useEffect(() => {
     if (!data) return;
@@ -219,6 +230,23 @@ export default function OrganizacionWhatsApp() {
     },
   });
 
+  const estadoTplMutation = useMutation({
+    mutationFn: whatsappApi.estadoPlantillas,
+    onSuccess: (result) => {
+      if (!result.ok) {
+        showToast('error', 'Estado de plantillas', mensajeErrorWhatsApp(result.message) || result.message);
+        return;
+      }
+      const mapa: Record<string, WhatsAppPlantillaEstadoItem> = {};
+      for (const item of result.items || []) mapa[item.nombre] = item;
+      setEstadosPlantilla(mapa);
+      setEstadoPlantillasMsg(result.message);
+    },
+    onError: () => {
+      showToast('error', 'Estado de plantillas', 'No se pudo consultar el estado en Meta.');
+    },
+  });
+
   const campanaTplMutation = useMutation({
     mutationFn: whatsappApi.crearPlantillasCampana,
     onSuccess: (result) => {
@@ -226,6 +254,7 @@ export default function OrganizacionWhatsApp() {
       const detalle = (result.items || []).map((item) => `${item.nombre}: ${item.message}`).join(' ');
       if (result.ok) {
         showToast('success', 'Plantillas WhatsApp', detalle || result.message);
+        estadoTplMutation.mutate();
       } else {
         showToast('error', 'Plantillas WhatsApp', detalle || result.message);
       }
@@ -557,12 +586,32 @@ export default function OrganizacionWhatsApp() {
                 ? `Creando en ${proveedor === 'cloud_api' ? 'Meta' : '360dialog'}…`
                 : 'Crear plantillas del CDA'}
             </button>
+            <button
+              type="button"
+              className="btn-pos btn-secondary px-4 py-2 text-sm disabled:opacity-60"
+              disabled={
+                estadoTplMutation.isLoading ||
+                campanaTplMutation.isLoading ||
+                !(data?.dialog360_api_key_configured || data?.access_token_configured)
+              }
+              onClick={() => estadoTplMutation.mutate()}
+            >
+              {estadoTplMutation.isLoading ? 'Consultando…' : 'Ver estado'}
+            </button>
             <p className="text-xs text-slate-500">
               Inactivos, temporada y jornada comercial. RTM por vencer usa{' '}
               <span className="font-mono">cdasoft_rtm</span>; Preventiva por vencer usa{' '}
               <span className="font-mono">cdasoft_preventiva</span>.
             </p>
           </div>
+          {estadoPlantillasMsg ? (
+            <p className="text-xs font-semibold text-slate-700">{estadoPlantillasMsg}</p>
+          ) : (
+            <p className="text-xs text-slate-500">
+              Ver estado pregunta a {proveedor === 'cloud_api' ? 'Meta' : '360dialog'} si cada plantilla está aprobada,
+              en revisión o rechazada. No crea ni reenvía nada.
+            </p>
+          )}
           {packAgrupado.map((grupo) => (
             <div key={grupo.grupo} className="space-y-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -580,6 +629,13 @@ export default function OrganizacionWhatsApp() {
                       >
                         <span className="font-mono text-xs font-semibold text-slate-800">{item.nombre}</span>
                         <span className="ml-2 text-xs text-slate-500">{item.variables} var.</span>
+                        {estadosPlantilla[item.nombre] ? (
+                          <span
+                            className={`ml-2 inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${claseEstadoPlantilla(estadosPlantilla[item.nombre].estado)}`}
+                          >
+                            {estadosPlantilla[item.nombre].etiqueta}
+                          </span>
+                        ) : null}
                       </button>
                       <button
                         type="button"
@@ -594,6 +650,9 @@ export default function OrganizacionWhatsApp() {
                         {copiada === item.nombre ? 'Copiado' : 'Copiar'}
                       </button>
                     </div>
+                    {estadosPlantilla[item.nombre]?.motivo ? (
+                      <p className="px-3 pb-2 text-xs text-red-700">{estadosPlantilla[item.nombre].motivo}</p>
+                    ) : null}
                     {abierta && (
                       <pre className="px-3 pb-3 text-xs text-slate-600 whitespace-pre-wrap font-sans leading-relaxed">
                         {item.cuerpo}
