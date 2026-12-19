@@ -51,10 +51,24 @@ function mensajeErrorWhatsApp(raw: string | null | undefined): string {
   if (low.includes('paused') || low.includes('disabled')) {
     return 'La plantilla está pausada o deshabilitada en Meta. Revísela en el administrador de WhatsApp.';
   }
+  if (low.includes('lack of payment') || low.includes('falta de pago')) {
+    return '360dialog bloqueó el número porque esa cuenta no está al día. Si este CDA ya usa Meta, guarde Meta Cloud API y pulse Probar conexión.';
+  }
+  if (low.includes('session has expired') || low.includes('error validating access token')) {
+    return 'El token de Meta venció o no sirve. Pegue un token permanente, guarde y pruebe otra vez.';
+  }
   try {
-    const parsed = JSON.parse(texto) as { error?: { message?: string; error_data?: { details?: string } } };
-    const details = parsed.error?.error_data?.details || parsed.error?.message;
-    if (details) return String(details);
+    const parsed = JSON.parse(texto) as {
+      error?: string | { message?: string; error_user_msg?: string; error_data?: { details?: string } };
+      meta?: { developer_message?: string; details?: string };
+    };
+    if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+    if (parsed.error && typeof parsed.error === 'object') {
+      const details = parsed.error.error_data?.details || parsed.error.error_user_msg || parsed.error.message;
+      if (details) return String(details);
+    }
+    const meta = parsed.meta?.developer_message || parsed.meta?.details;
+    if (meta) return String(meta);
   } catch {
     /* texto plano */
   }
@@ -211,13 +225,13 @@ export default function OrganizacionWhatsApp() {
       queryClient.invalidateQueries({ queryKey: ['whatsapp-settings'] });
       const detalle = (result.items || []).map((item) => `${item.nombre}: ${item.message}`).join(' ');
       if (result.ok) {
-        showToast('success', 'Plantillas de campaña', detalle || result.message);
+        showToast('success', 'Plantillas WhatsApp', detalle || result.message);
       } else {
-        showToast('error', 'Plantillas de campaña', detalle || result.message);
+        showToast('error', 'Plantillas WhatsApp', detalle || result.message);
       }
     },
     onError: () => {
-      showToast('error', 'Plantillas de campaña', 'No se pudieron crear las plantillas.');
+      showToast('error', 'Plantillas WhatsApp', 'No se pudieron crear las plantillas.');
     },
   });
 
@@ -522,9 +536,10 @@ export default function OrganizacionWhatsApp() {
         </summary>
         <div className="px-4 pb-4 space-y-3 border-t border-slate-100">
           <p className="text-xs text-slate-500 pt-3">
-            En cada plantilla use exactamente este nombre, categoría Utility (salvo encuesta y campañas), idioma{' '}
-            <strong>es</strong>, sin botones. Copie, cree, espere Approved. El PDF del recibo sigue por correo. Si el
-            CDA no tiene Factus, no necesita la plantilla <span className="font-mono">cdasoft_recibo_fe</span>.
+            El botón crea en {proveedor === 'cloud_api' ? 'Meta' : '360dialog'} las plantillas de esta lista. Si una ya
+            está Approved, no la toca. Categoría Utility, salvo encuesta y campañas. Idioma <strong>es</strong>. El PDF
+            del recibo sigue por correo. Si el CDA no tiene Factus, no necesita{' '}
+            <span className="font-mono">cdasoft_recibo_fe</span>.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -533,14 +548,14 @@ export default function OrganizacionWhatsApp() {
               disabled={campanaTplMutation.isLoading || !(data?.dialog360_api_key_configured || data?.access_token_configured)}
               onClick={() => {
                 const ok = window.confirm(
-                  `Se van a crear o reenviar en ${proveedor === 'cloud_api' ? 'Meta' : '360dialog'} las plantillas MARKETING de campañas (inactivos, temporada y jornada, botón Agendar, idioma es). Lista Excel usa cdasoft_campana_jornada: «Hola (nombre), le escribe (CDA). (motivo). Pulse Agendar». Hay que esperar Approved. ¿Continuar?`,
+                  `Se van a crear o reenviar en ${proveedor === 'cloud_api' ? 'Meta' : '360dialog'} las plantillas del CDA: visita, citas, vencimientos, encuesta y campañas. Las que ya estén Approved no se tocan. Hay que esperar Approved. ¿Continuar?`,
                 );
                 if (ok) campanaTplMutation.mutate();
               }}
             >
               {campanaTplMutation.isLoading
                 ? `Creando en ${proveedor === 'cloud_api' ? 'Meta' : '360dialog'}…`
-                : 'Crear plantillas de campañas'}
+                : 'Crear plantillas del CDA'}
             </button>
             <p className="text-xs text-slate-500">
               Inactivos, temporada y jornada comercial. RTM por vencer usa{' '}

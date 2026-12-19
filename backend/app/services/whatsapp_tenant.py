@@ -1,6 +1,7 @@
 """Lectura/escritura de WhatsApp del tenant y envío de plantillas de utilidad."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -52,6 +53,47 @@ PLANTILLA_APROBACION_DEFAULT = "cdasoft_aprobado"
 
 def utcnow_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def resumir_error_whatsapp(raw: str | None) -> str:
+    """Deja el error de Meta o 360dialog en una frase. El texto crudo sigue en last_error."""
+    texto = (raw or "").strip()
+    if not texto:
+        return ""
+    detalle = texto
+    try:
+        data = json.loads(texto)
+    except Exception:
+        data = None
+    if isinstance(data, dict):
+        err = data.get("error")
+        if isinstance(err, str) and err.strip():
+            detalle = err.strip()
+        elif isinstance(err, dict):
+            error_data = err.get("error_data") if isinstance(err.get("error_data"), dict) else {}
+            detalle = str(
+                error_data.get("details")
+                or err.get("error_user_msg")
+                or err.get("message")
+                or texto
+            ).strip()
+        elif isinstance(data.get("meta"), dict):
+            meta = data["meta"]
+            detalle = str(meta.get("developer_message") or meta.get("details") or texto).strip()
+    low = f"{texto} {detalle}".lower()
+    if "lack of payment" in low or "falta de pago" in low:
+        return (
+            "360dialog bloqueó el número porque esa cuenta no está al día. "
+            "Si este CDA ya usa Meta, guarde Meta Cloud API y pulse Probar conexión."
+        )
+    if "session has expired" in low or "error validating access token" in low or '"code":190' in low or '"code": 190' in low:
+        return "El token de Meta venció o no sirve. Pegue un token permanente, guarde y pruebe otra vez."
+    if "132001" in low or "does not exist in the translation" in low:
+        return (
+            "Meta aún no puede enviar esa plantilla. Si acaba de editarla, queda en Pending: "
+            "espere Approved y reintente."
+        )
+    return detalle[:500]
 
 
 def get_or_create_settings_row(db: Session, tenant_id: UUID) -> TenantWhatsAppSettings:
@@ -157,16 +199,29 @@ def row_to_out(row: TenantWhatsAppSettings) -> WhatsAppSettingsOut:
         ),
         webhook_verify_configured=bool((settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN or "").strip()),
         webhook_verify_token=(settings.WHATSAPP_WEBHOOK_VERIFY_TOKEN or "").strip() or None,
-        last_error=row.last_error,
+        last_error=resumir_error_whatsapp(row.last_error) or None,
         last_ok_at=row.last_ok_at,
     )
 
 
 def apply_settings_update(db: Session, row: TenantWhatsAppSettings, body: WhatsAppSettingsUpdate) -> None:
+    phone_nuevo = (body.phone_number_id or "").strip() or None
+    waba_nuevo = (body.waba_id or "").strip() or None
+    cambio_conexion = (
+        (row.proveedor or "") != body.proveedor
+        or bool((body.access_token or "").strip())
+        or bool((body.dialog360_api_key or "").strip())
+        or ((row.phone_number_id or "").strip() or None) != phone_nuevo
+        or ((row.waba_id or "").strip() or None) != waba_nuevo
+    )
+    error_viejo = (row.last_error or "").lower()
+    error_de_360 = "lack of payment" in error_viejo or "360dialog" in error_viejo
+    if cambio_conexion or (body.proveedor == "cloud_api" and error_de_360):
+        row.last_error = None
     row.proveedor = body.proveedor
     row.habilitado = bool(body.habilitado)
-    row.phone_number_id = (body.phone_number_id or "").strip() or None
-    row.waba_id = (body.waba_id or "").strip() or None
+    row.phone_number_id = phone_nuevo
+    row.waba_id = waba_nuevo
     row.display_phone_e164 = normalizar_celular_co(body.display_phone_e164) or (
         (body.display_phone_e164 or "").strip() or None
     )
@@ -249,7 +304,7 @@ def run_test_connection(row: TenantWhatsAppSettings) -> WhatsAppTestConnectionRe
         )
     return WhatsAppTestConnectionResult(
         ok=False,
-        message=result.error or f"Error HTTP {result.status_code}",
+        message=resumir_error_whatsapp(result.error) or f"Error HTTP {result.status_code}",
     )
 
 
@@ -948,15 +1003,19 @@ def enviar_prueba_calidad(
     }
     ok = bool(senders.get(evento or "calidad", senders["calidad"])())
     db.refresh(row)
+    proveedor = "Meta" if (row.proveedor or "") == "cloud_api" else "360dialog"
     if ok:
         return WhatsAppTestSendResult(
             ok=True,
-            message="Plantilla enviada. Si no llega en 1-2 minutos, revise Activity en 360dialog.",
+            message=f"Plantilla enviada por {proveedor}. Si no llega en 1-2 minutos, revise que esté Approved.",
             destino_e164=destino,
         )
     return WhatsAppTestSendResult(
         ok=False,
-        message=(row.last_error or "360dialog rechazó el envío. ¿La plantilla está Approved en Meta?")[:500],
+        message=(
+            resumir_error_whatsapp(row.last_error)
+            or f"{proveedor} rechazó el envío. ¿La plantilla está Approved en Meta?"
+        )[:500],
         destino_e164=destino,
     )
 
@@ -973,12 +1032,11 @@ def _error_plantilla_ya_existe(error: str | None) -> bool:
 
 
 def crear_plantillas_campana(db: Session, tenant_id: UUID) -> WhatsAppPlantillasCrearOut:
-    """Envía a Meta/360dialog las dos plantillas MARKETING de campañas si no existen."""
+    """Envía a Meta/360dialog las plantillas del CDA si no existen."""
     from app.services.whatsapp_pack import (
-        EVENTOS_CAMPANA,
+        PACK,
         payload_crear_plantilla,
         payload_editar_plantilla,
-        plantilla_por_evento,
     )
 
     row = get_or_create_settings_row(db, tenant_id)
@@ -1026,10 +1084,7 @@ def crear_plantillas_campana(db: Session, tenant_id: UUID) -> WhatsAppPlantillas
         if nombre:
             por_nombre[nombre] = item
     salidas: list[WhatsAppPlantillaCrearItem] = []
-    for evento in EVENTOS_CAMPANA:
-        pack = plantilla_por_evento(evento)
-        if pack is None:
-            continue
+    for pack in PACK:
         nombre = pack["nombre"]
         previo = por_nombre.get(nombre.lower())
         estado_previo = str((previo or {}).get("status") or "").upper()
@@ -1051,7 +1106,7 @@ def crear_plantillas_campana(db: Session, tenant_id: UUID) -> WhatsAppPlantillas
                     WhatsAppPlantillaCrearItem(
                         nombre=nombre,
                         status="error",
-                        message=((result.error or f"HTTP {result.status_code}") + extra)[:400],
+                        message=((resumir_error_whatsapp(result.error) or f"HTTP {result.status_code}") + extra)[:400],
                     )
                 )
             continue
@@ -1088,13 +1143,13 @@ def crear_plantillas_campana(db: Session, tenant_id: UUID) -> WhatsAppPlantillas
             WhatsAppPlantillaCrearItem(
                 nombre=nombre,
                 status="error",
-                message=(result.error or f"HTTP {result.status_code}")[:400],
+                message=(resumir_error_whatsapp(result.error) or f"HTTP {result.status_code}")[:400],
             )
         )
     if not list_result.ok and not salidas:
         return WhatsAppPlantillasCrearOut(
             ok=False,
-            message=list_result.error or "No se pudieron listar las plantillas.",
+            message=resumir_error_whatsapp(list_result.error) or "No se pudieron listar las plantillas.",
             items=[],
         )
     errores = [x for x in salidas if x.status == "error"]
@@ -1105,12 +1160,12 @@ def crear_plantillas_campana(db: Session, tenant_id: UUID) -> WhatsAppPlantillas
     elif creadas:
         ok = True
         message = (
-            "Plantillas enviadas a Meta. Cuando cdasoft_campana_jornada quede Approved, "
-            "Lista Excel ya la usa: Hola (nombre), le escribe (CDA). (su motivo). Pulse Agendar."
+            "Plantillas enviadas a Meta. Espere Approved. "
+            "Cuando cdasoft_campana_jornada quede aprobada, Lista Excel ya la usa."
         )
     else:
         ok = True
-        message = "Las plantillas de campaña ya estaban en 360dialog."
+        message = "Las plantillas del CDA ya estaban creadas."
     if not row.plantilla_campana_inactivos:
         row.plantilla_campana_inactivos = "cdasoft_campana_inactivos"
     jornada_meta = por_nombre.get("cdasoft_campana_jornada")

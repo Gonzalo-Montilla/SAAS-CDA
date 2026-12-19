@@ -8,6 +8,7 @@ from app.services.whatsapp_tenant import (
     creds_listas,
     listo_para_calidad,
     listo_para_operativo,
+    resumir_error_whatsapp,
 )
 from app.utils.whatsapp_phone import normalizar_celular_co
 
@@ -517,3 +518,31 @@ def test_meta_webhook_rechaza_token_distinto_o_vacio():
     assert challenge_verificacion_webhook("subscribe", "otro", "1158201444", "token-lab") is None
     assert challenge_verificacion_webhook("subscribe", "token-lab", "1158201444", "") is None
     assert challenge_verificacion_webhook("unsubscribe", "token-lab", "1158201444", "token-lab") is None
+
+
+def test_error_360dialog_por_falta_de_pago_se_explica():
+    crudo = '{"error":"This number is blocked due to lack of payment on client side."}'
+    texto = resumir_error_whatsapp(crudo)
+    assert "360dialog" in texto
+    assert "Meta" in texto
+    assert "lack of payment" not in texto
+
+
+def test_error_meta_token_vencido_se_explica():
+    crudo = '{"error":{"message":"Error validating access token: Session has expired","code":190}}'
+    texto = resumir_error_whatsapp(crudo)
+    assert "token permanente" in texto
+
+
+def test_envio_cloud_api_no_usa_la_llave_de_360dialog():
+    row = SimpleNamespace(
+        proveedor="cloud_api",
+        habilitado=True,
+        phone_number_id="1529578260239283",
+        access_token_encrypted="token",
+        dialog360_api_key_encrypted="llave-vieja",
+    )
+    assert creds_listas(row) is True
+    row.proveedor = "dialog360"
+    row.dialog360_api_key_encrypted = None
+    assert creds_listas(row) is False
