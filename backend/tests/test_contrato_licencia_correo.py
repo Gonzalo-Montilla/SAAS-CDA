@@ -59,7 +59,7 @@ def test_contrato_queda_diligenciado_con_el_cda():
     assert "{razon_social}" not in texto
     pdf = pdf_contrato(texto)
     assert pdf.startswith(b"%PDF")
-    from pypdf import PdfReader
+    from PyPDF2 import PdfReader
     from io import BytesIO
 
     extraido = "\n".join((p.extract_text() or "") for p in PdfReader(BytesIO(pdf)).pages)
