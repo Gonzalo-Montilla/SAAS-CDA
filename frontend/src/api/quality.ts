@@ -1,3 +1,4 @@
+import axios from 'axios';
 import apiClient from './client';
 import type {
   QualityInviteDetail,
@@ -130,6 +131,53 @@ export const qualityApi = {
   clearTenantLogoCalidad: async (): Promise<QualityTenantLogoSettings> => {
     const response = await apiClient.delete<QualityTenantLogoSettings>('/quality/logo-calidad');
     return response.data;
+  },
+
+  updateFormatoPrerevisionTextos: async (payload: {
+    condiciones: string;
+    politicaDatos: string;
+  }): Promise<QualityTenantLogoSettings> => {
+    const response = await apiClient.put<QualityTenantLogoSettings>('/quality/formato-prerevision-textos', {
+      condiciones: payload.condiciones,
+      politica_datos: payload.politicaDatos,
+    });
+    return response.data;
+  },
+
+  previewFormatoPrerevisionTextos: async (payload: {
+    condiciones: string;
+    politicaDatos: string;
+  }): Promise<Blob> => {
+    try {
+      const response = await apiClient.post(
+        '/quality/formato-prerevision-textos/preview',
+        {
+          condiciones: payload.condiciones,
+          politica_datos: payload.politicaDatos,
+        },
+        { responseType: 'blob' }
+      );
+      const blob = response.data as Blob;
+      if (blob.type && blob.type.includes('application/json')) {
+        const parsed = JSON.parse(await blob.text()) as { detail?: string };
+        throw new Error(parsed.detail || 'No fue posible generar la vista previa.');
+      }
+      return blob;
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
+        const raw = await error.response.data.text();
+        try {
+          const parsed = JSON.parse(raw) as { detail?: string };
+          throw new Error(typeof parsed.detail === 'string' ? parsed.detail : 'No fue posible generar la vista previa.');
+        } catch (inner) {
+          if (inner instanceof SyntaxError) {
+            throw new Error('No fue posible generar la vista previa.');
+          }
+          throw inner;
+        }
+      }
+      throw error;
+    }
   },
 
   listInvites: async (opts?: {

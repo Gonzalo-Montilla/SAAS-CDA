@@ -39,6 +39,11 @@ from app.services.descuento_caja import (
     split_gravado_excluido,
     validar_descuento_caja,
 )
+from app.services.recepcion_fotos import (
+    RecepcionFotoError,
+    persistir_fotos_observaciones,
+    resolver_foto_data_url,
+)
 from app.models.tenant import Tenant
 from app.services.motocarro_alcance import exigir_motocarro_habilitado, tenant_inspecciona_motocarro
 from app.models.vehiculo import VehiculoProceso, EstadoVehiculo, MetodoPago
@@ -113,6 +118,7 @@ from app.utils.quality import create_quality_survey_invite
 from app.utils.rtm_reminders import schedule_rtm_renewal_reminder_for_vehicle
 from app.utils.comprobantes import generar_recibo_pago_vehiculo_pdf
 from app.utils.habeas_autorizacion_pdf import generar_habeas_autorizacion_pdf
+from app.services.formato_prerevision_legal import capturar_textos_legales, textos_legales_para_pdf
 from app.utils.recepcion_formato_extra_pdf import generar_recepcion_formato_extra_pdf
 from app.services.whatsapp_tenant import (
     enviar_aviso_bienvenida,
@@ -3340,7 +3346,7 @@ def registrar_vehiculo(
         total_cobrado=total_cobrado,
         estado=estado_inicial,
         observaciones=vehiculo_data.observaciones,
-        recepcion_formato_extra_json=vehiculo_data.recepcion_formato_extra,
+        recepcion_formato_extra_json=capturar_textos_legales(vehiculo_data.recepcion_formato_extra, tenant),
         kilometraje=_kilometraje_column_from_formato(vehiculo_data.recepcion_formato_extra),
         reinspeccion_origen_id=(reinspeccion_ctx["origen"].id if es_reingreso and reinspeccion_ctx is not None else None),
         reinspeccion_intento=(intento_actual if es_reingreso and reinspeccion_ctx is not None else 1),
@@ -3350,6 +3356,19 @@ def registrar_vehiculo(
     )
     
     db.add(nuevo_vehiculo)
+    db.flush()
+    try:
+        nuevo_vehiculo.observaciones = persistir_fotos_observaciones(
+            nuevo_vehiculo.observaciones,
+            tenant_id=nuevo_vehiculo.tenant_id,
+            vehiculo_id=nuevo_vehiculo.id,
+        )
+    except RecepcionFotoError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
     db.commit()
     db.refresh(nuevo_vehiculo)
 
@@ -3679,7 +3698,29 @@ def editar_vehiculo(
         vehiculo.observaciones,
         vehiculo_data.observaciones,
     )
-    vehiculo.recepcion_formato_extra_json = vehiculo_data.recepcion_formato_extra
+    try:
+        vehiculo.observaciones = persistir_fotos_observaciones(
+            vehiculo.observaciones,
+            tenant_id=vehiculo.tenant_id,
+            vehiculo_id=vehiculo.id,
+        )
+    except RecepcionFotoError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    tenant_edicion = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
+    previo_formato = (
+        vehiculo.recepcion_formato_extra_json
+        if isinstance(vehiculo.recepcion_formato_extra_json, dict)
+        else None
+    )
+    vehiculo.recepcion_formato_extra_json = capturar_textos_legales(
+        vehiculo_data.recepcion_formato_extra,
+        tenant_edicion,
+        previo=previo_formato,
+    )
     vehiculo.kilometraje = _kilometraje_column_from_formato(vehiculo_data.recepcion_formato_extra)
 
     # Actualizar tarifas (RECALCULADAS)
@@ -5931,7 +5972,16 @@ def obtener_foto_vehiculo(
 
     fotos = _extract_fotos_from_observaciones(vehiculo.observaciones)
     total = len(fotos)
-    foto = fotos[index] if 0 <= index < total else None
+    foto_ref = fotos[index] if 0 <= index < total else None
+    foto = (
+        resolver_foto_data_url(
+            foto_ref,
+            tenant_id=vehiculo.tenant_id,
+            vehiculo_id=vehiculo.id,
+        )
+        if foto_ref
+        else None
+    )
     return VehiculoFotoResponse(
         vehiculo_id=str(vehiculo.id),
         placa=vehiculo.placa,
@@ -5991,6 +6041,7 @@ def descargar_recepcion_formato_extra_pdf(
     except Exception:
         observaciones_recepcion = str(vehiculo.observaciones or "").strip()
 
+    condiciones_pdf, politica_pdf = textos_legales_para_pdf(formato_extra, tenant)
     pdf_bytes = generar_recepcion_formato_extra_pdf(
         tenant_nombre=tenant_nombre,
         tenant_nit=tenant.nit_cda if tenant else None,
@@ -6005,6 +6056,8 @@ def descargar_recepcion_formato_extra_pdf(
         cliente_email=vehiculo.cliente_email,
         fecha_registro=vehiculo.fecha_registro,
         inspecciona_motocarro=tenant_inspecciona_motocarro(tenant),
+        condiciones_contractuales=condiciones_pdf,
+        politica_datos=politica_pdf,
         formato_extra={
             **formato_extra,
             "observaciones_recepcion": (

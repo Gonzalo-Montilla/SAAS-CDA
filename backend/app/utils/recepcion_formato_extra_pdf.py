@@ -479,6 +479,15 @@ def _texto_condicion_alcance_rtm(tenant_nombre: str, inspecciona_motocarro: bool
     )
 
 
+def _append_texto_legal_plano(flow: list[Any], texto: str, style: ParagraphStyle) -> None:
+    bloques = [bloque.strip() for bloque in re.split(r"\n\s*\n", texto or "") if bloque.strip()]
+    if not bloques and (texto or "").strip():
+        bloques = [texto.strip()]
+    for bloque in bloques:
+        html = _xml_esc(bloque).replace("\n", "<br/>")
+        flow.append(Paragraph(html, style))
+
+
 def generar_recepcion_formato_extra_pdf(
     *,
     tenant_nombre: str,
@@ -495,6 +504,8 @@ def generar_recepcion_formato_extra_pdf(
     fecha_registro: Optional[datetime],
     formato_extra: dict[str, Any],
     inspecciona_motocarro: bool = False,
+    condiciones_contractuales: Optional[str] = None,
+    politica_datos: Optional[str] = None,
 ) -> bytes:
     primary = _parse_hex_color(tenant_color_primario, "#2563eb")
     secondary = _parse_hex_color(tenant_color_secundario, "#0f172a")
@@ -1049,71 +1060,82 @@ def generar_recepcion_formato_extra_pdf(
     flow.append(_section_banner("CONDICIONES CONTRACTUALES"))
     flow.append(Spacer(1, 0.05 * inch))
 
-    condiciones = [
-        _texto_condicion_alcance_rtm(tenant_nombre, inspecciona_motocarro),
-        (
-            "2. Si en inspeccion sensorial se detectan defectos como labrado insuficiente o inferior a marcas de "
-            "desgaste, protuberancias, deformaciones, despegue o rotura en banda de rodamiento de una o mas "
-            "llantas, no se realizara la prueba de frenos para proteger vehiculos y personal del CDA, en "
-            "cumplimiento de ISO/IEC 17020:2012."
-        ),
-        (
-            "3. Durante la RTMyEC, el vehiculo sera sometido a pruebas con el grado de exigencia definido en la "
-            "normatividad y manuales de fabricante de equipos. El CDA no se hace responsable por danos derivados "
-            "de desgaste o mal estado previo de piezas del vehiculo."
-        ),
-        (
-            "4. Por seguridad, propietario o tenedor no debe ingresar a las lineas de inspeccion. El CDA dispone "
-            "sala de espera para evidenciar el proceso. No se permite interaccion directa con personal de linea; "
-            "si requiere apoyo, comunicarse con ingenieria responsable."
-        ),
-        (
-            "5. El pago de la RTMyEC no esta sujeto a expedicion del certificado. Si el vehiculo es rechazado, "
-            "dispone de quince (15) dias calendario desde la reprobacion para correcciones y segunda oportunidad "
-            "sin costo adicional (Art. 28 Res. 3768 de 2013 y Art. 6 Res. 3625 de 2020). En segunda inspeccion se "
-            "realiza sensorial completa y revision gratuita de aspectos reprobados. Si se evidencia alteracion "
-            "posterior, se realiza revision total como primera vez y genera cobro."
-        ),
-        (
-            "6. Si un vehiculo liviano registra peso vacio superior a 3500 kg, se reasignara como pesado y se "
-            "cancelara excedente por parte del usuario. Esto puede generar retrocesos del proceso."
-        ),
-        (
-            "7. Las tarifas de inspeccion estan reguladas por marco normativo y publicadas en sala de espera y "
-            "recepcion de vehiculos (Res. 3318 de 2015 y normas que la modifiquen o deroguen)."
-        ),
-        "8. Una vez activada la inspeccion, el CDA no realizara devoluciones de dinero.",
-        (
-            "9. Abstengase de dar propinas, obsequios o cualquier remuneracion por certificacion del vehiculo. "
-            "Esto compromete independencia e imparcialidad del proceso y la estabilidad laboral del colaborador."
-        ),
-        (
-            "10. Si se presenta falla del vehiculo durante inspeccion, el CDA no realiza ajustes o reparaciones. "
-            "Su objetivo es evaluar parametros de revision. Si se identifica riesgo para personas, infraestructura "
-            "o vehiculo, se cancelara la inspeccion y el usuario debera ajustar para iniciar revision total."
-        ),
-        (
-            "11. Los resultados de inspeccion son confiables, confidenciales y protegidos. El certificado RTMyEC "
-            "es valido cuando se reporta al RUNT. Los resultados y datos del FUR/certificado podran suministrarse "
-            "a RUNT, SICOV, Ministerio de Transporte, Supertransporte, corporaciones ambientales, operador de "
-            "recaudo, proveedor tecnologico (software contable), ONAC y auditorias internas."
-        ),
-        "12. El vehiculo podria ser objeto de atestiguamiento por evaluaciones ONAC y auditorias internas.",
-        (
-            "13. Al finalizar inspeccion, revise dentro del CDA su vehiculo, documentos y resultados entregados. "
-            "Al retirarse del CDA, este no se hace responsable por danos o perdida de elementos/documentos."
-        ),
-        (
-            "14. Usted tiene derecho a registrar queja por el servicio o apelacion por resultado de inspeccion. "
-            "Solicite formato de Queja o Apelacion y revise instrucciones publicadas en sala de espera."
-        ),
-        (
-            "15. En vehiculos gas-gasolina (bicombustible), segun Res. 0762:2022, la prueba debe realizarse a "
-            "gasolina. Si no funciona con ese combustible, no se permite ingreso."
-        ),
-    ]
-    for item in condiciones:
-        flow.append(_safe_para_with_cda_alias(item, body_style, tenant_nombre))
+    condiciones_propias = (condiciones_contractuales or "").strip()
+    if condiciones_propias:
+        _append_texto_legal_plano(flow, condiciones_propias, body_style)
+    else:
+        condiciones = [
+            _texto_condicion_alcance_rtm(tenant_nombre, inspecciona_motocarro),
+            (
+                "2. Si en inspeccion sensorial se detectan defectos como labrado insuficiente o inferior a marcas de "
+                "desgaste, protuberancias, deformaciones, despegue o rotura en banda de rodamiento de una o mas "
+                "llantas, no se realizara la prueba de frenos para proteger vehiculos y personal del CDA, en "
+                "cumplimiento de ISO/IEC 17020:2012."
+            ),
+            (
+                "3. Durante la RTMyEC, el vehiculo sera sometido a pruebas con el grado de exigencia definido en la "
+                "normatividad y manuales de fabricante de equipos. El CDA no se hace responsable por danos derivados "
+                "de desgaste o mal estado previo de piezas del vehiculo."
+            ),
+            (
+                "4. Por seguridad, propietario o tenedor no debe ingresar a las lineas de inspeccion. El CDA dispone "
+                "sala de espera para evidenciar el proceso. No se permite interaccion directa con personal de linea; "
+                "si requiere apoyo, comunicarse con ingenieria responsable."
+            ),
+            (
+                "5. El pago de la RTMyEC no esta sujeto a expedicion del certificado. Si el vehiculo es rechazado, "
+                "dispone de quince (15) dias calendario desde la reprobacion para correcciones y segunda oportunidad "
+                "sin costo adicional (Art. 28 Res. 3768 de 2013 y Art. 6 Res. 3625 de 2020). En segunda inspeccion se "
+                "realiza sensorial completa y revision gratuita de aspectos reprobados. Si se evidencia alteracion "
+                "posterior, se realiza revision total como primera vez y genera cobro."
+            ),
+            (
+                "6. Si un vehiculo liviano registra peso vacio superior a 3500 kg, se reasignara como pesado y se "
+                "cancelara excedente por parte del usuario. Esto puede generar retrocesos del proceso."
+            ),
+            (
+                "7. Las tarifas de inspeccion estan reguladas por marco normativo y publicadas en sala de espera y "
+                "recepcion de vehiculos (Res. 3318 de 2015 y normas que la modifiquen o deroguen)."
+            ),
+            "8. Una vez activada la inspeccion, el CDA no realizara devoluciones de dinero.",
+            (
+                "9. Abstengase de dar propinas, obsequios o cualquier remuneracion por certificacion del vehiculo. "
+                "Esto compromete independencia e imparcialidad del proceso y la estabilidad laboral del colaborador."
+            ),
+            (
+                "10. Si se presenta falla del vehiculo durante inspeccion, el CDA no realiza ajustes o reparaciones. "
+                "Su objetivo es evaluar parametros de revision. Si se identifica riesgo para personas, infraestructura "
+                "o vehiculo, se cancelara la inspeccion y el usuario debera ajustar para iniciar revision total."
+            ),
+            (
+                "11. Los resultados de inspeccion son confiables, confidenciales y protegidos. El certificado RTMyEC "
+                "es valido cuando se reporta al RUNT. Los resultados y datos del FUR/certificado podran suministrarse "
+                "a RUNT, SICOV, Ministerio de Transporte, Supertransporte, corporaciones ambientales, operador de "
+                "recaudo, proveedor tecnologico (software contable), ONAC y auditorias internas."
+            ),
+            "12. El vehiculo podria ser objeto de atestiguamiento por evaluaciones ONAC y auditorias internas.",
+            (
+                "13. Al finalizar inspeccion, revise dentro del CDA su vehiculo, documentos y resultados entregados. "
+                "Al retirarse del CDA, este no se hace responsable por danos o perdida de elementos/documentos."
+            ),
+            (
+                "14. Usted tiene derecho a registrar queja por el servicio o apelacion por resultado de inspeccion. "
+                "Solicite formato de Queja o Apelacion y revise instrucciones publicadas en sala de espera."
+            ),
+            (
+                "15. En vehiculos gas-gasolina (bicombustible), segun Res. 0762:2022, la prueba debe realizarse a "
+                "gasolina. Si no funciona con ese combustible, no se permite ingreso."
+            ),
+        ]
+        for item in condiciones:
+            flow.append(_safe_para_with_cda_alias(item, body_style, tenant_nombre))
+
+    politica_propia = (politica_datos or "").strip()
+    if politica_propia:
+        flow.append(Spacer(1, 0.08 * inch))
+        flow.append(_section_banner("PROTECCION DE DATOS PERSONALES"))
+        flow.append(Spacer(1, 0.05 * inch))
+        _append_texto_legal_plano(flow, politica_propia, body_style)
 
     flow.append(Spacer(1, 0.06 * inch))
     aceptacion_texto = [
@@ -1176,7 +1198,6 @@ def generar_recepcion_formato_extra_pdf(
             pass
 
     flow.append(Spacer(1, 0.1 * inch))
-    flow.append(_section_banner("CONSTANCIA DE ACEPTACION ELECTRONICA"))
     constancia_table = Table(
         [[
             Paragraph(
@@ -1221,7 +1242,14 @@ def generar_recepcion_formato_extra_pdf(
             ]
         )
     )
-    flow.append(constancia_table)
+    flow.append(
+        KeepTogether(
+            [
+                _section_banner("CONSTANCIA DE ACEPTACION ELECTRONICA"),
+                constancia_table,
+            ]
+        )
+    )
 
     doc.build(flow)
     pdf_bytes = buffer.getvalue()

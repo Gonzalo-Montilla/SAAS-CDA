@@ -45,6 +45,7 @@ class AuditAction(str, enum.Enum):
     UPDATE_VEHICLE = "update_vehicle"
     DELETE_VEHICLE = "delete_vehicle"
     CORRECT_INSPECTION_RESULT = "correct_inspection_result"
+    UPDATE_FORMATO_PREREVISION = "update_formato_prerevision"
 
 
 class AuditLog(Base):

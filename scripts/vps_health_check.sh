@@ -32,10 +32,20 @@ echo "--- Sistema (disco / memoria) ---"
 df -h / 2>/dev/null | tail -n +1
 echo
 free -h 2>/dev/null || true
-# Disco > 90% en / → alerta
+# Disco > 90% o menos de 40 GB libres → alerta.
+# Un dump de CDASoft puede pedir ~33 GB; al 90% ya no cabe y PostgreSQL se cae.
 root_use="$(df -P / 2>/dev/null | awk 'NR==2 { gsub(/%/,"",$5); print $5 }')"
+root_avail_kb="$(df -Pk / 2>/dev/null | awk 'NR==2 { print $4 }')"
+root_avail_gb=0
+if [[ -n "${root_avail_kb:-}" ]]; then
+  root_avail_gb=$((root_avail_kb / 1024 / 1024))
+fi
+min_free_gb="${MIN_FREE_GB:-40}"
 if [[ -n "${root_use:-}" ]] && [[ "$root_use" -ge 90 ]]; then
   fail "disco / al ${root_use}%"
+fi
+if [[ "$root_avail_gb" -lt "$min_free_gb" ]]; then
+  fail "disco / con ${root_avail_gb}G libres (< ${min_free_gb}G)"
 fi
 echo
 

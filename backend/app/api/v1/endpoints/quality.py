@@ -7,7 +7,10 @@ from decimal import Decimal
 from statistics import mean
 from typing import Any, Literal
 
+from io import BytesIO
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, false, or_
 from sqlalchemy.orm import Session
@@ -26,6 +29,13 @@ from app.core.deps import (
     require_calidad_o_agendamiento,
 )
 from app.models.audit_log import AuditAction, AuditLog
+from app.services.formato_prerevision_legal import (
+    aplicar_marcadores,
+    normalizar_texto_legal,
+    textos_tenant,
+)
+from app.services.motocarro_alcance import tenant_inspecciona_motocarro
+from app.utils.recepcion_formato_extra_pdf import generar_recepcion_formato_extra_pdf
 from app.models.quality import QualitySurveyInvite, QualitySurveyResponse
 from app.models.rtm_reminder import RTMRenewalReminder
 from app.models.sucursal import Sucursal
@@ -268,6 +278,18 @@ class QualityTenantLogoResponse(BaseModel):
     logo_calidad_url: str | None = None
     logo_general_url: str | None = None
     formato_prerevision_version: str | None = None
+    formato_prerevision_condiciones: str | None = None
+    formato_prerevision_politica_datos: str | None = None
+
+
+class FormatoPrerevisionTextosUpdate(BaseModel):
+    condiciones: str | None = None
+    politica_datos: str | None = None
+
+
+class FormatoPrerevisionPreviewRequest(BaseModel):
+    condiciones: str | None = None
+    politica_datos: str | None = None
 
 
 class QualityInviteItem(BaseModel):
@@ -763,8 +785,28 @@ def _require_logo_calidad_admin(user: Usuario) -> None:
     if user.rol not in (RolEnum.GERENTE, RolEnum.ADMINISTRADOR):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Solo administradores pueden actualizar el logo de Calidad.",
+            detail="Solo gerencia o administración puede actualizar el formato de pre-revisión.",
         )
+
+
+def _logo_calidad_response(tenant: Tenant) -> QualityTenantLogoResponse:
+    condiciones, politica = textos_tenant(tenant)
+    return QualityTenantLogoResponse(
+        logo_calidad_url=tenant.logo_calidad_url,
+        logo_general_url=tenant.logo_url,
+        formato_prerevision_version=(tenant.formato_prerevision_version or "").strip() or None,
+        formato_prerevision_condiciones=condiciones or None,
+        formato_prerevision_politica_datos=politica or None,
+    )
+
+
+def _client_ip(request: Request) -> str | None:
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    if request.client:
+        return request.client.host
+    return None
 
 
 @router.get("/logo-calidad", response_model=QualityTenantLogoResponse)
@@ -775,11 +817,7 @@ def get_quality_logo_config(
     tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
     if not tenant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant no encontrado")
-    return QualityTenantLogoResponse(
-        logo_calidad_url=tenant.logo_calidad_url,
-        logo_general_url=tenant.logo_url,
-        formato_prerevision_version=(tenant.formato_prerevision_version or "").strip() or None,
-    )
+    return _logo_calidad_response(tenant)
 
 
 @router.put("/logo-calidad", response_model=QualityTenantLogoResponse)
@@ -819,11 +857,7 @@ def upsert_quality_logo_config(
     tenant.updated_at = _now_naive()
     db.commit()
     db.refresh(tenant)
-    return QualityTenantLogoResponse(
-        logo_calidad_url=tenant.logo_calidad_url,
-        logo_general_url=tenant.logo_url,
-        formato_prerevision_version=(tenant.formato_prerevision_version or "").strip() or None,
-    )
+    return _logo_calidad_response(tenant)
 
 
 @router.delete("/logo-calidad", response_model=QualityTenantLogoResponse)
@@ -839,10 +873,120 @@ def clear_quality_logo_config(
     tenant.updated_at = _now_naive()
     db.commit()
     db.refresh(tenant)
-    return QualityTenantLogoResponse(
-        logo_calidad_url=tenant.logo_calidad_url,
-        logo_general_url=tenant.logo_url,
-        formato_prerevision_version=(tenant.formato_prerevision_version or "").strip() or None,
+    return _logo_calidad_response(tenant)
+
+
+@router.put("/formato-prerevision-textos", response_model=QualityTenantLogoResponse)
+def update_formato_prerevision_textos(
+    payload: FormatoPrerevisionTextosUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_acceso_calidad),
+):
+    _require_logo_calidad_admin(current_user)
+    tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant no encontrado")
+    if payload.condiciones is None and payload.politica_datos is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Debes enviar las condiciones contractuales o la política de datos.",
+        )
+
+    try:
+        if payload.condiciones is not None:
+            tenant.formato_prerevision_condiciones = (
+                normalizar_texto_legal(payload.condiciones, campo="Las condiciones contractuales") or None
+            )
+        if payload.politica_datos is not None:
+            tenant.formato_prerevision_politica_datos = (
+                normalizar_texto_legal(payload.politica_datos, campo="La política de datos") or None
+            )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    tenant.updated_at = _now_naive()
+    condiciones, politica = textos_tenant(tenant)
+    db.add(
+        AuditLog(
+            action=AuditAction.UPDATE_FORMATO_PREREVISION.value,
+            description="Actualización de textos legales del formato de pre-revisión",
+            usuario_id=current_user.id,
+            usuario_email=current_user.email,
+            usuario_nombre=current_user.nombre_completo,
+            usuario_rol=current_user.rol.value if hasattr(current_user.rol, "value") else str(current_user.rol),
+            ip_address=_client_ip(request),
+            user_agent=request.headers.get("User-Agent"),
+            extra_data={
+                "condiciones_len": len(condiciones),
+                "politica_len": len(politica),
+                "usa_condiciones_propias": bool(condiciones),
+                "usa_politica_propia": bool(politica),
+            },
+        )
+    )
+    db.commit()
+    db.refresh(tenant)
+    return _logo_calidad_response(tenant)
+
+
+@router.post("/formato-prerevision-textos/preview")
+def preview_formato_prerevision_textos(
+    payload: FormatoPrerevisionPreviewRequest,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(require_acceso_calidad),
+):
+    _require_logo_calidad_admin(current_user)
+    tenant = db.query(Tenant).filter(Tenant.id == current_user.tenant_id).first()
+    if not tenant:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant no encontrado")
+
+    try:
+        condiciones = (
+            normalizar_texto_legal(payload.condiciones, campo="Las condiciones contractuales")
+            if payload.condiciones is not None
+            else (tenant.formato_prerevision_condiciones or "")
+        )
+        politica = (
+            normalizar_texto_legal(payload.politica_datos, campo="La política de datos")
+            if payload.politica_datos is not None
+            else (tenant.formato_prerevision_politica_datos or "")
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    condiciones = aplicar_marcadores(condiciones, tenant)
+    politica = aplicar_marcadores(politica, tenant)
+    tenant_nombre = (tenant.nombre_comercial or tenant.nombre or "CDASOFT").strip()
+    pdf_bytes = generar_recepcion_formato_extra_pdf(
+        tenant_nombre=tenant_nombre,
+        tenant_nit=tenant.nit_cda,
+        tenant_logo_url=(tenant.logo_calidad_url or tenant.logo_url),
+        tenant_color_primario=tenant.color_primario,
+        tenant_color_secundario=tenant.color_secundario,
+        placa="ABC123",
+        tipo_vehiculo="liviano_particular",
+        cliente_nombre="CLIENTE DE VISTA PREVIA",
+        cliente_documento="00000000",
+        cliente_telefono=None,
+        cliente_email=None,
+        fecha_registro=None,
+        inspecciona_motocarro=tenant_inspecciona_motocarro(tenant),
+        condiciones_contractuales=condiciones or None,
+        politica_datos=politica or None,
+        formato_extra={
+            "version": (tenant.formato_prerevision_version or "").strip() or "RTM-01-FR v13",
+            "autorizaciones_datos": {
+                "contacto_fuerza_comercial": "si",
+                "contacto_encuestas_confirmacion": "si",
+                "contacto_recordatorio_rtm_soat": "si",
+            },
+        },
+    )
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="vista_previa_prerevision.pdf"'},
     )
 
 

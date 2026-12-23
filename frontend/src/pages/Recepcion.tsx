@@ -653,15 +653,15 @@ export default function Recepcion() {
   }, [formData.tipo_vehiculo, formatoExtra.datos_tecnicos.clase_vehiculo]);
 
   useEffect(() => {
-    if (!mostrarFormatoExtra) return;
     setFormatoExtra((prev) => {
       const current = (prev.version || '').trim();
       if (!current || current === DEFAULT_FORMAT_VERSION) {
+        if (current === versionFormatoTenant) return prev;
         return { ...prev, version: versionFormatoTenant };
       }
       return prev;
     });
-  }, [mostrarFormatoExtra, versionFormatoTenant]);
+  }, [versionFormatoTenant]);
 
   useEffect(() => {
     const placaUpper = (formData.placa || '').trim().toUpperCase();
@@ -1779,7 +1779,12 @@ export default function Recepcion() {
       ciudad_direccion: (formData.cliente_direccion || '').trim(),
     };
     const payload: RecepcionFormatoExtra = {
-      version: (formatoExtra.version || DEFAULT_FORMAT_VERSION).trim(),
+      version: (
+        (formatoExtra.version || '').trim() &&
+        (formatoExtra.version || '').trim() !== DEFAULT_FORMAT_VERSION
+          ? formatoExtra.version
+          : versionFormatoTenant
+      ).trim(),
       fecha_formato: (formatoExtra.fecha_formato || formatTodayYmd()).trim(),
       no_inspeccion_modo: modoNoInspeccion,
       no_inspeccion:

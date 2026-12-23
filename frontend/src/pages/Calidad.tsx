@@ -216,6 +216,11 @@ export default function Calidad() {
   const [logoCalidadPreviewLocal, setLogoCalidadPreviewLocal] = useState<string | null>(null);
   const [qualityLogoPreviewCandidateIndex, setQualityLogoPreviewCandidateIndex] = useState(0);
   const [formatoVersionInput, setFormatoVersionInput] = useState('');
+  const [condicionesInput, setCondicionesInput] = useState('');
+  const [politicaInput, setPoliticaInput] = useState('');
+  const textosLegalesDirtyRef = useRef(false);
+  const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
+  const TEXTOS_LEGALES_MAX = 20000;
 
   useEffect(() => {
     if (!manualInviteId) return;
@@ -364,6 +369,58 @@ export default function Calidad() {
       showToast('error', 'Error', message);
     },
   });
+
+  const updateTextosLegalesMutation = useMutation({
+    mutationFn: qualityApi.updateFormatoPrerevisionTextos,
+    onSuccess: async (_data, variables) => {
+      textosLegalesDirtyRef.current = false;
+      queryClient.invalidateQueries({ queryKey: ['quality-logo-calidad'] });
+      const vuelveAlGenerico = !variables.condiciones.trim() && !variables.politicaDatos.trim();
+      showToast(
+        'success',
+        vuelveAlGenerico ? 'Texto general restaurado' : 'Textos legales guardados',
+        vuelveAlGenerico
+          ? 'Los próximos formatos de pre-revisión volverán a usar el texto general de CDASoft.'
+          : 'Los próximos formatos de pre-revisión usarán estas condiciones y esta política.'
+      );
+    },
+    onError: (error: unknown) => {
+      let message = 'No fue posible guardar los textos legales.';
+      if (axios.isAxiosError(error)) {
+        const d = error.response?.data?.detail;
+        if (typeof d === 'string') message = d;
+      } else if (error instanceof Error) {
+        message = error.message;
+      }
+      showToast('error', 'Error', message);
+    },
+  });
+
+  const previewTextosLegalesMutation = useMutation({
+    mutationFn: qualityApi.previewFormatoPrerevisionTextos,
+    onSuccess: (blob) => {
+      setPreviewPdfUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(blob);
+      });
+    },
+    onError: (error: unknown) => {
+      let message = 'No fue posible generar la vista previa.';
+      if (axios.isAxiosError(error)) {
+        const d = error.response?.data?.detail;
+        if (typeof d === 'string') message = d;
+      } else if (error instanceof Error) {
+        message = error.message;
+      }
+      showToast('error', 'Error', message);
+    },
+  });
+
+  useEffect(() => {
+    return () => {
+      if (previewPdfUrl) URL.revokeObjectURL(previewPdfUrl);
+    };
+  }, [previewPdfUrl]);
 
   const updateFormatoVersionMutation = useMutation({
     mutationFn: qualityApi.updateFormatoPrerevisionVersion,
@@ -667,6 +724,15 @@ export default function Calidad() {
     setFormatoVersionInput(qualityLogoSettings?.formato_prerevision_version || 'RTM-01-FR v13');
   }, [qualityLogoSettings?.formato_prerevision_version]);
 
+  useEffect(() => {
+    if (textosLegalesDirtyRef.current) return;
+    setCondicionesInput(qualityLogoSettings?.formato_prerevision_condiciones || '');
+    setPoliticaInput(qualityLogoSettings?.formato_prerevision_politica_datos || '');
+  }, [
+    qualityLogoSettings?.formato_prerevision_condiciones,
+    qualityLogoSettings?.formato_prerevision_politica_datos,
+  ]);
+
   const handleTopEncuestasScroll = () => {
     const top = topEncuestasScrollRef.current;
     const bottom = bottomEncuestasScrollRef.current;
@@ -732,7 +798,7 @@ export default function Calidad() {
             >
               <span className="inline-flex items-center gap-2">
                 <ImageIcon className="w-4 h-4" />
-                Logo Calidad
+                Formato pre-revisión
               </span>
             </button>
           </div>
@@ -1770,7 +1836,140 @@ export default function Calidad() {
             </div>
           </section>
         )}
+        {activeTab === 'logo_calidad' && (
+          <section className="section-card p-6 mt-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p className="text-sm font-semibold text-slate-800">Condiciones contractuales y política de datos</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Si dejas un cuadro vacío, el PDF usa el texto general de CDASoft. El checklist, las firmas y la
+                  constancia electrónica no cambian. Puedes usar {'{{nombre_cda}}'}, {'{{nit}}'}, {'{{telefono}}'} y{' '}
+                  {'{{correo}}'}.
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 space-y-4">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <p className="text-xs font-semibold text-slate-700">Condiciones contractuales</p>
+                  <p className="text-[11px] text-slate-500">
+                    {condicionesInput.length}/{TEXTOS_LEGALES_MAX}
+                  </p>
+                </div>
+                {puedeGestionarLogoCalidad ? (
+                  <textarea
+                    value={condicionesInput}
+                    onChange={(e) => {
+                      textosLegalesDirtyRef.current = true;
+                      setCondicionesInput(e.target.value);
+                    }}
+                    className="input-corporate min-h-[220px] w-full"
+                    maxLength={TEXTOS_LEGALES_MAX}
+                    placeholder="Vacío = texto general de CDASoft"
+                  />
+                ) : (
+                  <p className="text-sm text-slate-600 whitespace-pre-wrap">
+                    {condicionesInput || 'Texto general de CDASoft'}
+                  </p>
+                )}
+              </div>
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <p className="text-xs font-semibold text-slate-700">Protección de datos personales</p>
+                  <p className="text-[11px] text-slate-500">
+                    {politicaInput.length}/{TEXTOS_LEGALES_MAX}
+                  </p>
+                </div>
+                {puedeGestionarLogoCalidad ? (
+                  <textarea
+                    value={politicaInput}
+                    onChange={(e) => {
+                      textosLegalesDirtyRef.current = true;
+                      setPoliticaInput(e.target.value);
+                    }}
+                    className="input-corporate min-h-[220px] w-full"
+                    maxLength={TEXTOS_LEGALES_MAX}
+                    placeholder="Vacío = no se agrega un bloque propio de política"
+                  />
+                ) : (
+                  <p className="text-sm text-slate-600 whitespace-pre-wrap">
+                    {politicaInput || 'Sin política propia. El formato conserva las autorizaciones actuales.'}
+                  </p>
+                )}
+              </div>
+              {puedeGestionarLogoCalidad ? (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateTextosLegalesMutation.mutate({
+                        condiciones: condicionesInput,
+                        politicaDatos: politicaInput,
+                      })
+                    }
+                    disabled={updateTextosLegalesMutation.isLoading}
+                    className="btn-corporate-primary px-4 disabled:opacity-60"
+                  >
+                    {updateTextosLegalesMutation.isLoading ? 'Guardando...' : 'Guardar textos legales'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      previewTextosLegalesMutation.mutate({
+                        condiciones: condicionesInput,
+                        politicaDatos: politicaInput,
+                      })
+                    }
+                    disabled={previewTextosLegalesMutation.isLoading}
+                    className="btn-corporate-muted px-4 disabled:opacity-60"
+                  >
+                    {previewTextosLegalesMutation.isLoading ? 'Generando...' : 'Vista previa del PDF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      textosLegalesDirtyRef.current = true;
+                      setCondicionesInput('');
+                      setPoliticaInput('');
+                      updateTextosLegalesMutation.mutate({ condiciones: '', politicaDatos: '' });
+                    }}
+                    disabled={
+                      updateTextosLegalesMutation.isLoading || (!condicionesInput.trim() && !politicaInput.trim())
+                    }
+                    className="btn-corporate-muted px-4 disabled:opacity-60"
+                  >
+                    Volver al texto general
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">Solo el rol administrador puede actualizar estos textos.</p>
+              )}
+            </div>
+          </section>
+        )}
       </div>
+
+      {previewPdfUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="relative w-full max-w-5xl section-card p-4 shadow-2xl h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <p className="text-sm font-semibold text-slate-800">Vista previa del formato de pre-revisión</p>
+              <button
+                type="button"
+                onClick={() => {
+                  URL.revokeObjectURL(previewPdfUrl);
+                  setPreviewPdfUrl(null);
+                }}
+                className="modal-close-btn inline-flex items-center justify-center"
+                aria-label="Cerrar vista previa"
+              >
+                <X className="w-5 h-5 text-slate-600" />
+              </button>
+            </div>
+            <iframe title="Vista previa del PDF de pre-revisión" src={previewPdfUrl} className="w-full flex-1 rounded-lg border border-slate-200 bg-white" />
+          </div>
+        </div>
+      )}
 
       {manualInviteId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">

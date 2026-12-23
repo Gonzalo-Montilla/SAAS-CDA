@@ -52,6 +52,7 @@ Coordina con dueños de CDA: habrá downtime.
 El dump SQL **no** incluye:
 
 - `backend/private_uploads/documentos`
+- `backend/private_uploads/recepcion_fotos`
 - `backend/uploads/tenant-logos`
 
 Programa un tar periódico (ver `DEPLOY_VPS.md` § backup) y guárdalo junto a los `.sql.gz` (idealmente fuera del VPS).
@@ -62,4 +63,4 @@ Programa un tar periódico (ver `DEPLOY_VPS.md` § backup) y guárdalo junto a l
 15 3 * * * /var/www/cdasoft/repo/backup_postgres_cdasoft.sh >> /var/www/cdasoft/repo/logs/pg_backup_cron.log 2>&1
 ```
 
-Retención: el script deja las `KEEP_LAST` copias más recientes (default **3**). Override: `KEEP_LAST=2 /var/www/cdasoft/repo/backup_postgres_cdasoft.sh`
+Retención: el script deja las `KEEP_LAST` copias más recientes (default **2**). Antes de escribir el dump nuevo deja `KEEP_LAST-1` copias, para no llenar el disco. Las fotos de recepción van en `backup_uploads_cdasoft.sh`, no en el `.sql.gz`.

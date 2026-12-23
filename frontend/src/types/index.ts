@@ -791,6 +791,8 @@ export interface QualityTenantLogoSettings {
   logo_calidad_url?: string | null;
   logo_general_url?: string | null;
   formato_prerevision_version?: string | null;
+  formato_prerevision_condiciones?: string | null;
+  formato_prerevision_politica_datos?: string | null;
 }
 
 export interface QualityInviteItem {

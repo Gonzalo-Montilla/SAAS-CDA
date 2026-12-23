@@ -127,6 +127,38 @@ export default function CapturaFotos({ onFotosChange, maxFotos = 4, fotos: fotos
     setTimeout(() => iniciarCamara(), 100);
   };
 
+  const comprimirArchivo = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const maxLado = 1600;
+        let width = img.width;
+        let height = img.height;
+        if (width > maxLado || height > maxLado) {
+          const escala = Math.min(maxLado / width, maxLado / height);
+          width = Math.round(width * escala);
+          height = Math.round(height * escala);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        URL.revokeObjectURL(url);
+        if (!ctx) {
+          reject(new Error('No se pudo comprimir la foto'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('No se pudo leer la foto'));
+      };
+      img.src = url;
+    });
+
   // Capturar foto desde cámara
   const capturarFoto = () => {
     if (videoRef.current && canvasRef.current) {
@@ -134,15 +166,20 @@ export default function CapturaFotos({ onFotosChange, maxFotos = 4, fotos: fotos
       const canvas = canvasRef.current;
       
       // Establecer dimensiones del canvas según el video
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      const maxLado = 1600;
+      let width = video.videoWidth;
+      let height = video.videoHeight;
+      if (width > maxLado || height > maxLado) {
+        const escala = Math.min(maxLado / width, maxLado / height);
+        width = Math.round(width * escala);
+        height = Math.round(height * escala);
+      }
+      canvas.width = width;
+      canvas.height = height;
       
       const ctx = canvas.getContext('2d');
       if (ctx) {
-        // Dibujar el frame actual del video en el canvas
-        ctx.drawImage(video, 0, 0);
-        
-        // Convertir a base64 con compresión
+        ctx.drawImage(video, 0, 0, width, height);
         const fotoBase64 = canvas.toDataURL('image/jpeg', 0.8);
         agregarFoto(fotoBase64);
       }
@@ -185,13 +222,9 @@ export default function CapturaFotos({ onFotosChange, maxFotos = 4, fotos: fotos
         return;
       }
 
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        if (e.target?.result) {
-          agregarFoto(e.target.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+      comprimirArchivo(file)
+        .then((fotoComprimida) => agregarFoto(fotoComprimida))
+        .catch(() => alert(`No se pudo procesar ${file.name}`));
     });
 
     // Limpiar input

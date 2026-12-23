@@ -91,6 +91,11 @@ class Settings(BaseSettings):
     EGRESOS_FACTURA_SOPORTE_MAX_MB: int = Field(default=8, ge=1, le=25, env="EGRESOS_FACTURA_SOPORTE_MAX_MB")
     # Copias PDF archivadas en disco (documento soporte / factura) para trazabilidad y conservación.
     ARCHIVOS_FISCALES_DIR: str = Field(default="private_uploads/archivos_fiscales", env="ARCHIVOS_FISCALES_DIR")
+    # Fotos de recepción. En observaciones queda solo la referencia; el binario vive aquí.
+    RECEPCION_FOTOS_DIR: str = Field(
+        default="private_uploads/recepcion_fotos",
+        env="RECEPCION_FOTOS_DIR",
+    )
     ONBOARDING_EMAIL_VERIFICATION_REQUIRED: bool = True
     ONBOARDING_EMAIL_CODE_TTL_MINUTES: int = 15
     ONBOARDING_EMAIL_CODE_MAX_ATTEMPTS: int = 5
