@@ -1509,14 +1509,12 @@ export default function Recepcion() {
   };
 
   const irAFoto = async (nextIndex: number) => {
-    let vehiculoId = '';
-    let placa = '';
-    let requiereCarga = false;
+    if (!fotosPreview) return;
+    const vehiculoId = fotosPreview.vehiculoId;
+    const placa = fotosPreview.placa;
+    const requiereCarga = !fotosPreview.fotosByIndex[nextIndex];
     setFotosPreview((prev) => {
       if (!prev) return prev;
-      vehiculoId = prev.vehiculoId;
-      placa = prev.placa;
-      requiereCarga = !prev.fotosByIndex[nextIndex];
       return {
         ...prev,
         index: nextIndex,
@@ -4681,9 +4679,13 @@ export default function Recepcion() {
                     alt={`Foto ${fotosPreview.index + 1} ${fotosPreview.placa}`}
                     className="max-h-[70vh] w-auto object-contain"
                   />
-                ) : (
+                ) : fotosPreview.loadingIndex === fotosPreview.index ? (
                   <div className="text-center text-slate-600">
                     <LoadingSpinner message="Cargando foto..." />
+                  </div>
+                ) : (
+                  <div className="text-center text-slate-600 text-sm font-medium">
+                    No se pudo cargar esta foto.
                   </div>
                 )}
               </div>
