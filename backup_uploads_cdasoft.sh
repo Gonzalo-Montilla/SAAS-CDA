@@ -37,7 +37,18 @@ trap cleanup_parcial EXIT
 {
   echo "======================================================"
   echo "[UPLOADS] $(date -u +"%Y-%m-%dT%H:%M:%SZ") espacio=${avail_gb}G"
-  tar -czf "$out" -C "$BACKEND_DIR" private_uploads uploads
+  # tar código 1 = algún archivo cambió mientras se leía (Recepción en vivo).
+  # El archivo igual queda usable; código 2+ sí es fallo.
+  tar_rc=0
+  tar -czf "$out" -C "$BACKEND_DIR" private_uploads uploads || tar_rc=$?
+  if [[ "$tar_rc" -gt 1 ]]; then
+    echo "[ERROR] tar código ${tar_rc}"
+    exit "$tar_rc"
+  fi
+  if [[ "$tar_rc" -eq 1 ]]; then
+    echo "[AVISO] tar código 1: archivos cambiaron durante la copia; se conserva el tar"
+  fi
+  gzip -t "$out"
   echo "[OK] $out ($(du -h "$out" | cut -f1))"
   deleted=0
   while IFS= read -r old; do
