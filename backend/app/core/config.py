@@ -357,6 +357,9 @@ class Settings(BaseSettings):
     RESEND_API_KEY: str = Field(default="", env="RESEND_API_KEY")
     EMAIL_FROM: str = Field(default="", env="EMAIL_FROM")
     EMAIL_FROM_NAME: str = Field(default="CDASOFT", env="EMAIL_FROM_NAME")
+    # Destinatario de alertas del VPS. Vacío = solo log. Debe existir aquí:
+    # si queda en .env y no en Settings, el arranque cae (extra_forbidden).
+    ALERT_EMAIL: str = Field(default="", env="ALERT_EMAIL")
     FRONTEND_URL: str = Field(default="http://localhost:5173", env="FRONTEND_URL")
     # Grok (xAI): una API para todos los CDA. Cada llamada lleva solo el contexto de ese NIT.
     XAI_API_KEY: str = Field(default="", env="XAI_API_KEY")
